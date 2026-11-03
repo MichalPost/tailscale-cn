@@ -141,10 +141,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tauriScript: bunx tauri
-          # createUpdaterArtifacts 默认 false；有私钥 Secret 时再打开，避免缺 pubkey/私钥导致整包失败
-          args: >-
-            --target x86_64-pc-windows-msvc
-            ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && '--config {"bundle":{"createUpdaterArtifacts":true}}' || '' }}
+          # createUpdaterArtifacts 在 tauri.conf.json 为 false；配好签名 Secret 后可改为 true 再发 updater 产物
+          args: --target x86_64-pc-windows-msvc
           tagName: ${{ needs.prepare.outputs.tag }}
           releaseName: TailCN ${{ needs.prepare.outputs.tag }}
           releaseId: ${{ needs.prepare.outputs.release_id }}
