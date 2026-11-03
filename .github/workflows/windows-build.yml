@@ -113,23 +113,48 @@ jobs:
           key: win-msvc-x64
           cache-targets: true
 
+      # L1: ephemeral Actions cache. L2: versioned Release oss-kernel-v$VER (persistent).
+      # Compile from source only when neither has this Tailscale/Wintun version.
       - name: 缓存开源组网内核产物
         id: kernel-cache
         uses: actions/cache@v4
         with:
           path: src-tauri/resources/kernel
-          key: oss-kernel-win-${{ env.TAILSCALE_VERSION }}-wintun-${{ env.WINTUN_VERSION }}-v1
+          key: oss-kernel-win-${{ env.TAILSCALE_VERSION }}-wintun-${{ env.WINTUN_VERSION }}-v2
 
-      - name: 安装 Go（仅内核缓存未命中时）
-        if: steps.kernel-cache.outputs.cache-hit != 'true'
+      - name: 复用或下载内核（不编译）
+        id: kernel
+        shell: bash
+        env:
+          TAILSCALE_VERSION: ${{ env.TAILSCALE_VERSION }}
+          WINTUN_VERSION: ${{ env.WINTUN_VERSION }}
+          SKIP_BUILD: "1"
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          chmod +x scripts/prepare-windows-kernel.sh
+          set +e
+          ./scripts/prepare-windows-kernel.sh
+          code=$?
+          set -e
+          if [[ "$code" -eq 0 ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$code" -eq 2 ]]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Kernel v${TAILSCALE_VERSION} not cached — will compile once and publish"
+          else
+            exit "$code"
+          fi
+
+      - name: 安装 Go（仅需编译内核时）
+        if: steps.kernel.outputs.ready != 'true'
         uses: actions/setup-go@v6
         with:
           go-version: "1.27.x"
-          # Workspace has no go.sum for Tailscale; we cache modules ourselves below
           cache: false
 
       - name: 缓存 Go 模块与编译缓存
-        if: steps.kernel-cache.outputs.cache-hit != 'true'
+        if: steps.kernel.outputs.ready != 'true'
         uses: actions/cache@v4
         with:
           path: |
@@ -138,6 +163,59 @@ jobs:
           key: ${{ runner.os }}-go-tailscale-${{ env.TAILSCALE_VERSION }}
           restore-keys: |
             ${{ runner.os }}-go-tailscale-
+
+      - name: 编译开源内核
+        id: kernel-build
+        if: steps.kernel.outputs.ready != 'true'
+        shell: bash
+        env:
+          TAILSCALE_VERSION: ${{ env.TAILSCALE_VERSION }}
+          WINTUN_VERSION: ${{ env.WINTUN_VERSION }}
+          SKIP_BUILD: "0"
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ./scripts/prepare-windows-kernel.sh
+          echo "built=true" >> "$GITHUB_OUTPUT"
+
+      - name: 持久化内核到版本 Release
+        if: steps.kernel-build.outputs.built == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAILSCALE_VERSION: ${{ env.TAILSCALE_VERSION }}
+        run: |
+          TAG="oss-kernel-v${TAILSCALE_VERSION}"
+          ASSET="tailcn-kernel-windows-amd64.zip"
+          STAGE="${RUNNER_TEMP}/kernel-publish"
+          mkdir -p "$STAGE"
+          cp src-tauri/resources/kernel/tailscale.exe \
+             src-tauri/resources/kernel/tailscaled.exe \
+             src-tauri/resources/kernel/wintun.dll \
+             src-tauri/resources/kernel/VERSION.txt \
+             "$STAGE/"
+          # Windows runners may lack zip(1); use Python
+          STAGE="$STAGE" ASSET="$ASSET" python - <<'PY'
+          import os, zipfile
+          from pathlib import Path
+          stage = Path(os.environ["STAGE"])
+          asset = stage / os.environ["ASSET"]
+          if asset.exists():
+              asset.unlink()
+          with zipfile.ZipFile(asset, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+              for name in ("tailscale.exe", "tailscaled.exe", "wintun.dll", "VERSION.txt"):
+                  zf.write(stage / name, name)
+          print("wrote", asset, asset.stat().st_size)
+          PY
+          if ! gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --repo "${{ github.repository }}" \
+              --title "OSS kernel ${TAILSCALE_VERSION}" \
+              --notes "Prebuilt open-source Tailscale Windows kernel ${TAILSCALE_VERSION} (tailscale/tailscaled + wintun). Bump TAILSCALE_VERSION in CI to rebuild." \
+              --latest=false
+          fi
+          gh release upload "$TAG" "$STAGE/$ASSET" --repo "${{ github.repository }}" --clobber
+          echo "Published ${TAG}/${ASSET}"
 
       - name: 注入版本号
         shell: bash
@@ -160,17 +238,6 @@ jobs:
             console.log('Injected version', v);
           "
 
-      - name: 准备开源组网内核
-        if: steps.kernel-cache.outputs.cache-hit != 'true'
-        shell: bash
-        env:
-          TAILSCALE_VERSION: ${{ env.TAILSCALE_VERSION }}
-          WINTUN_VERSION: ${{ env.WINTUN_VERSION }}
-        run: |
-          chmod +x scripts/prepare-windows-kernel.sh
-          ./scripts/prepare-windows-kernel.sh
-          ls -la src-tauri/resources/kernel
-
       - name: 校验内核产物
         shell: bash
         run: |
@@ -178,6 +245,7 @@ jobs:
           for f in tailscale.exe tailscaled.exe wintun.dll VERSION.txt; do
             test -s "src-tauri/resources/kernel/$f" || { echo "missing $f"; exit 1; }
           done
+          test "$(tr -d '[:space:]' < src-tauri/resources/kernel/VERSION.txt)" = "${{ env.TAILSCALE_VERSION }}"
           echo "kernel VERSION=$(cat src-tauri/resources/kernel/VERSION.txt)"
 
       - name: 安装前端依赖

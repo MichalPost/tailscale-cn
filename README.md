@@ -4,7 +4,7 @@ Windows 中文桌面客户端。安装包内嵌开源组网服务（`tailscale` 
 
 ## 开发
 
-前置：Rust、Bun。Windows 打包还会在 CI 里用 Go 编译开源内核。
+前置：Rust、Bun。
 
 ```bash
 cd tailscale-cn
@@ -13,10 +13,10 @@ bun run dev          # 仅前端
 bun run tauri dev    # 桌面窗口
 ```
 
-本机打 Windows 包前先准备内核：
+本机打 Windows 包前先准备内核（优先复用已有文件 / Release，版本未变不编译）：
 
 ```bash
-# 在 Windows + Go 环境
+# Windows；仅首次或升级 TAILSCALE_VERSION 时需要 Go
 ./scripts/prepare-windows-kernel.sh
 bun run tauri build
 ```
@@ -28,8 +28,10 @@ bun run tauri build
 推到 `main` 或手动跑 **构建并发布 Windows**：
 
 1. 生成版本 / Draft Release  
-2. 编译开源内核并打进 NSIS / MSI  
-3. 安装时注册 Windows 服务；成功后自动发布  
+2. 按 `TAILSCALE_VERSION` 复用或下载开源内核；**仅官方版本变更时**才用 Go 编译，并发布到 `oss-kernel-v*` 供后续构建  
+3. 打进 NSIS / MSI；安装时注册 Windows 服务；成功后自动发布  
+
+升级内嵌内核：改 workflow / 脚本里的 `TAILSCALE_VERSION`（及必要时 `WINTUN_VERSION`）即可。
 
 自动更新签名 Secrets：`TAURI_SIGNING_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`（可为空）。  
 CI 会生成安装包与 updater 签名产物；公钥在 `tauri.conf.json` → `plugins.updater.pubkey`。
