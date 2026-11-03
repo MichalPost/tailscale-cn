@@ -12,6 +12,7 @@
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "TailCN · Tailscale 中文客户端",
         "width": 1040,
         "height": 720,

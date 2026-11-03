@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -5,6 +7,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import type { StatusView } from "@/lib/tailscale";
@@ -13,19 +16,26 @@ export function PrefsPage({
   status,
   busy,
   onPref,
+  onStringPref,
 }: {
   status: StatusView | null;
   busy: boolean;
   onPref: (flag: string, value: boolean) => void;
+  onStringPref: (flag: string, value: string) => void;
 }) {
   const p = status?.prefs;
+  const [hostname, setHostname] = useState(p?.hostname || "");
+
+  useEffect(() => {
+    setHostname(p?.hostname || "");
+  }, [p?.hostname]);
 
   return (
     <div className="mx-auto max-w-3xl space-y-4">
       <header>
         <h1 className="text-xl font-semibold tracking-tight">偏好</h1>
         <p className="text-sm text-muted-foreground">
-          SSH 与本机服务相关开关；状态来自 debug prefs
+          SSH、出口广告、主机名与自动更新相关开关
         </p>
       </header>
 
@@ -44,23 +54,67 @@ export function PrefsPage({
           <Row
             label="广告为本机出口节点"
             desc="advertise-exit-node（需 ACL 允许）"
-            checked={false}
+            checked={!!p?.advertiseExitNode}
             disabled={busy}
             onChange={(v) => onPref("advertise-exit-node", v)}
+          />
+          <Row
+            label="暴露 Web 管理页（5252）"
+            desc="webclient"
+            checked={!!p?.webclient}
+            disabled={busy}
+            onChange={(v) => onPref("webclient", v)}
           />
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-sm">自动更新（只读）</CardTitle>
-          <CardDescription>由官方客户端策略控制</CardDescription>
+          <CardTitle className="text-sm">主机名</CardTitle>
+          <CardDescription>覆盖系统主机名（MagicDNS 短名）</CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-2 text-sm sm:grid-cols-2">
-          <Meta label="检查更新" value={p?.autoUpdateCheck ? "开" : "关"} />
-          <Meta label="自动应用" value={p?.autoUpdateApply ? "开" : "关"} />
-          <Meta label="WantRunning" value={p?.wantRunning ? "是" : "否"} />
-          <Meta label="控制面" value={p?.controlUrl || "—"} />
+        <CardContent className="flex flex-wrap gap-2">
+          <Input
+            className="max-w-xs"
+            value={hostname}
+            onChange={(e) => setHostname(e.target.value)}
+            placeholder="my-pc"
+          />
+          <Button
+            type="button"
+            size="sm"
+            disabled={busy}
+            onClick={() => onStringPref("hostname", hostname.trim())}
+          >
+            保存主机名
+          </Button>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-sm">自动更新</CardTitle>
+          <CardDescription>对应 update-check / auto-update</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          <Row
+            label="检查更新通知"
+            desc="update-check"
+            checked={!!p?.autoUpdateCheck}
+            disabled={busy}
+            onChange={(v) => onPref("update-check", v)}
+          />
+          <Row
+            label="自动应用更新"
+            desc="auto-update"
+            checked={!!p?.autoUpdateApply}
+            disabled={busy}
+            onChange={(v) => onPref("auto-update", v)}
+          />
+          <div className="grid gap-2 pt-1 text-sm sm:grid-cols-2">
+            <Meta label="WantRunning" value={p?.wantRunning ? "是" : "否"} />
+            <Meta label="控制面" value={p?.controlUrl || "—"} />
+          </div>
         </CardContent>
       </Card>
     </div>

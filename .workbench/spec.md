@@ -100,12 +100,12 @@ entities:
   - name: Prefs
     fields: [CorpDNS, RouteAll, RunSSH, ExitNodeID, ExitNodeAllowLANAccess, ShieldsUp, AdvertiseRoutes, AutoUpdate]
     written_by: { "*": user via CLI/LocalAPI }
-mvp: [总览, 设备, 出口节点, 偏好, 账号]
-later: [Taildrop UI, Named Pipe LocalAPI, 系统托盘, 嵌套 Admin 面板]
+mvp: [总览, 设备, 出口节点, 偏好, 账号, 系统托盘, Taildrop, Serve/Funnel, Peer Relay, 管理后台入口]
+later: [Named Pipe LocalAPI]
 visual: Linear 感数据台 · 石板青绿 accent · 浅底深字 · 无紫光无玻璃拟态 · KPI 条 + 侧栏
 seam: none
 excluded: [反编译官方 GUI, 自研控制面, 原生推送]
-deferred: [Peer Relay 配置, Serve/Funnel 向导]
+deferred: []
 ---
 
 # TailCN 工作台定义

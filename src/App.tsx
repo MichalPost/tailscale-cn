@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { toast } from "sonner";
 import { AppShell, type PageId } from "@/components/AppShell";
 import { Toaster } from "@/components/ui/sonner";
@@ -6,10 +8,26 @@ import { AboutPage } from "@/pages/AboutPage";
 import { AccountPage } from "@/pages/AccountPage";
 import { DevicesPage } from "@/pages/DevicesPage";
 import { ExitPage } from "@/pages/ExitPage";
+import { FilesPage } from "@/pages/FilesPage";
 import { NetworkPage } from "@/pages/NetworkPage";
 import { OverviewPage } from "@/pages/OverviewPage";
 import { PrefsPage } from "@/pages/PrefsPage";
+import { ServePage } from "@/pages/ServePage";
+import { ToolsPage } from "@/pages/ToolsPage";
 import { tsApi, type StatusView } from "@/lib/tailscale";
+
+const PAGE_IDS: PageId[] = [
+  "overview",
+  "devices",
+  "exit",
+  "network",
+  "prefs",
+  "files",
+  "serve",
+  "tools",
+  "account",
+  "about",
+];
 
 export default function App() {
   const [page, setPage] = useState<PageId>("overview");
@@ -36,14 +54,40 @@ export default function App() {
     return () => window.clearInterval(t);
   }, [refresh]);
 
+  useEffect(() => {
+    let unsubs: Array<() => void> = [];
+    void (async () => {
+      unsubs.push(
+        await listen<string>("tray-navigate", (ev) => {
+          if (PAGE_IDS.includes(ev.payload as PageId)) {
+            setPage(ev.payload as PageId);
+          }
+        }),
+      );
+      unsubs.push(
+        await listen("tray-refresh", () => {
+          void refresh();
+        }),
+      );
+    })();
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [refresh]);
+
   const wrap = async (fn: () => Promise<unknown>, ok?: string) => {
     setBusy(true);
     try {
-      await fn();
+      const out = await fn();
       if (ok) toast.success(ok);
+      else if (typeof out === "string" && out.trim()) {
+        toast.message(out.trim().slice(0, 280));
+      }
       await refresh();
+      return out;
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
+      throw e;
     } finally {
       setBusy(false);
     }
@@ -106,6 +150,13 @@ export default function App() {
                 "已更新局域网访问",
               )
             }
+            onSuggest={() =>
+              void wrap(async () => {
+                const out = await tsApi.exitNodeSuggest();
+                toast.message(out.trim() || "已获取推荐");
+                return out;
+              })
+            }
           />
         ) : null}
         {page === "network" ? (
@@ -114,6 +165,9 @@ export default function App() {
             busy={busy}
             onPref={(flag, value) =>
               void wrap(() => tsApi.setPref(flag, value), `已设置 ${flag}`)
+            }
+            onStringPref={(flag, value) =>
+              void wrap(() => tsApi.setStringPref(flag, value), `已保存 ${flag}`)
             }
           />
         ) : null}
@@ -124,6 +178,61 @@ export default function App() {
             onPref={(flag, value) =>
               void wrap(() => tsApi.setPref(flag, value), `已设置 ${flag}`)
             }
+            onStringPref={(flag, value) =>
+              void wrap(() => tsApi.setStringPref(flag, value), `已保存 ${flag}`)
+            }
+          />
+        ) : null}
+        {page === "files" ? (
+          <FilesPage
+            status={status}
+            busy={busy}
+            onSend={(paths, target) =>
+              void wrap(() => tsApi.fileSend(paths, target), "已发送")
+            }
+            onReceive={(dir, conflict) =>
+              void wrap(() => tsApi.fileReceive(dir, conflict), "已接收")
+            }
+            onListTargets={() => tsApi.fileTargets()}
+          />
+        ) : null}
+        {page === "serve" ? (
+          <ServePage
+            busy={busy}
+            onRefresh={() => tsApi.serveStatus()}
+            onSet={(target, funnel) =>
+              void wrap(
+                () => tsApi.serveSet(target, funnel),
+                funnel ? "已启用 Funnel" : "已启用 Serve",
+              )
+            }
+            onReset={(funnel) =>
+              void wrap(
+                () => tsApi.serveReset(funnel),
+                funnel ? "已重置 Funnel" : "已重置 Serve",
+              )
+            }
+          />
+        ) : null}
+        {page === "tools" ? (
+          <ToolsPage
+            status={status}
+            busy={busy}
+            onPref={(flag, value) =>
+              void wrap(() => tsApi.setPref(flag, value), `已设置 ${flag}`)
+            }
+            onStringPref={(flag, value) =>
+              void wrap(() => tsApi.setStringPref(flag, value), `已保存 ${flag}`)
+            }
+            onNetcheck={async () => {
+              setBusy(true);
+              try {
+                const out = await tsApi.netcheck();
+                return out;
+              } finally {
+                setBusy(false);
+              }
+            }}
           />
         ) : null}
         {page === "account" ? (
@@ -132,6 +241,13 @@ export default function App() {
             busy={busy}
             onLogin={() => void wrap(() => tsApi.login(), "已发起登录")}
             onLogout={() => void wrap(() => tsApi.logout(), "已登出")}
+            onOpenAdmin={() => {
+              const url =
+                status?.adminUrl || "https://login.tailscale.com/admin/machines";
+              void openUrl(url).catch((e) =>
+                toast.error(e instanceof Error ? e.message : String(e)),
+              );
+            }}
           />
         ) : null}
         {page === "about" ? <AboutPage status={status} /> : null}

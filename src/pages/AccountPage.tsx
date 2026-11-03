@@ -1,4 +1,4 @@
-import { Loader2, LogIn, LogOut } from "lucide-react";
+import { ExternalLink, Loader2, LogIn, LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -14,11 +14,13 @@ export function AccountPage({
   busy,
   onLogin,
   onLogout,
+  onOpenAdmin,
 }: {
   status: StatusView | null;
   busy: boolean;
   onLogin: () => void;
   onLogout: () => void;
+  onOpenAdmin: () => void;
 }) {
   const a = status?.account;
   const loggedOut = status?.prefs.loggedOut;
@@ -55,21 +57,14 @@ export function AccountPage({
               </div>
             )}
             <div>
-              <div className="font-medium">
-                {a?.displayName || "—"}
-              </div>
+              <div className="font-medium">{a?.displayName || "—"}</div>
               <div className="text-xs text-muted-foreground">
                 {a?.loginName || "—"}
               </div>
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              size="sm"
-              disabled={busy}
-              onClick={onLogin}
-            >
+            <Button type="button" size="sm" disabled={busy} onClick={onLogin}>
               {busy ? <Loader2 className="animate-spin" /> : <LogIn />}
               登录 / 重新登录
             </Button>
@@ -83,7 +78,22 @@ export function AccountPage({
               <LogOut />
               登出
             </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onClick={onOpenAdmin}
+            >
+              <ExternalLink />
+              打开管理后台
+            </Button>
           </div>
+          {status?.adminUrl ? (
+            <p className="font-mono text-[11px] text-muted-foreground break-all">
+              {status.adminUrl}
+            </p>
+          ) : null}
         </CardContent>
       </Card>
     </div>

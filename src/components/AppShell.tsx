@@ -1,9 +1,12 @@
 import {
   CircleUserRound,
+  FolderOpen,
   Globe2,
   Info,
   Network,
+  RadioTower,
   Route,
+  Server,
   Settings2,
   Shield,
 } from "lucide-react";
@@ -15,15 +18,21 @@ export type PageId =
   | "exit"
   | "network"
   | "prefs"
+  | "files"
+  | "serve"
+  | "tools"
   | "account"
   | "about";
 
-const NAV: Array<{ id: PageId; label: string; icon: typeof Network; hint?: string }> = [
+const NAV: Array<{ id: PageId; label: string; icon: typeof Network }> = [
   { id: "overview", label: "总览", icon: Shield },
   { id: "devices", label: "设备", icon: Network },
   { id: "exit", label: "出口节点", icon: Globe2 },
   { id: "network", label: "网络", icon: Route },
   { id: "prefs", label: "偏好", icon: Settings2 },
+  { id: "files", label: "文件传输", icon: FolderOpen },
+  { id: "serve", label: "Serve / Funnel", icon: Server },
+  { id: "tools", label: "诊断 / 中继", icon: RadioTower },
   { id: "account", label: "账号", icon: CircleUserRound },
   { id: "about", label: "关于", icon: Info },
 ];
@@ -48,7 +57,7 @@ export function AppShell({
             Tailscale 中文工作台
           </p>
         </div>
-        <nav className="flex flex-1 flex-col gap-0.5">
+        <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto">
           {NAV.map((item) => {
             const Icon = item.icon;
             const active = page === item.id;
@@ -73,7 +82,7 @@ export function AppShell({
         <div className="mt-3 space-y-2 border-t border-border/60 px-2 pt-3">
           {footer}
           <p className="text-[10px] leading-relaxed text-muted-foreground">
-            官方内核 + 开源中文壳
+            官方内核 + 开源中文壳 · 关窗缩到托盘
           </p>
         </div>
       </aside>

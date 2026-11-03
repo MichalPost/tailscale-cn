@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -13,12 +15,19 @@ export function NetworkPage({
   status,
   busy,
   onPref,
+  onStringPref,
 }: {
   status: StatusView | null;
   busy: boolean;
   onPref: (flag: string, value: boolean) => void;
+  onStringPref: (flag: string, value: string) => void;
 }) {
   const prefs = status?.prefs;
+  const [routes, setRoutes] = useState("");
+
+  useEffect(() => {
+    setRoutes((prefs?.advertiseRoutes || []).join(", "));
+  }, [prefs?.advertiseRoutes]);
 
   return (
     <div className="mx-auto max-w-3xl space-y-4">
@@ -62,18 +71,34 @@ export function NetworkPage({
       <Card>
         <CardHeader className="pb-2">
           <CardTitle className="text-sm">本机宣告路由</CardTitle>
-          <CardDescription>只读展示；修改需在对端 advertise</CardDescription>
+          <CardDescription>
+            逗号分隔 CIDR，例如 192.168.1.0/24；清空保存即停止宣告
+          </CardDescription>
         </CardHeader>
-        <CardContent>
-          {(prefs?.advertiseRoutes || []).length ? (
-            <ul className="space-y-1 font-mono text-xs">
-              {prefs!.advertiseRoutes.map((r) => (
-                <li key={r}>{r}</li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-sm text-muted-foreground">当前未宣告子网路由</p>
-          )}
+        <CardContent className="space-y-3">
+          <textarea
+            className="min-h-20 w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+            value={routes}
+            onChange={(e) => setRoutes(e.target.value)}
+            placeholder="10.0.0.0/8,192.168.0.0/24"
+          />
+          <Button
+            type="button"
+            size="sm"
+            disabled={busy}
+            onClick={() =>
+              onStringPref(
+                "advertise-routes",
+                routes
+                  .split(/[,\n]/)
+                  .map((s) => s.trim())
+                  .filter(Boolean)
+                  .join(","),
+              )
+            }
+          >
+            保存宣告路由
+          </Button>
         </CardContent>
       </Card>
     </div>

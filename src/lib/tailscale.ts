@@ -37,6 +37,10 @@ export interface PrefsView {
   exitNodeIp: string;
   exitNodeAllowLanAccess: boolean;
   advertiseRoutes: string[];
+  advertiseExitNode: boolean;
+  advertiseConnector: boolean;
+  relayServerPort: string;
+  webclient: boolean;
   loggedOut: boolean;
   hostname: string;
   controlUrl: string;
@@ -72,6 +76,12 @@ export interface StatusView {
   account: AccountView;
   pathSummary: PathSummary;
   source: string;
+  adminUrl: string;
+}
+
+export interface ServeStatusView {
+  rawJson: string;
+  summary: string;
 }
 
 export function pathKindLabel(kind?: string) {
@@ -130,10 +140,23 @@ export const tsApi = {
   setRunning: (want: boolean) => invoke<string>("ts_set_running", { want }),
   setPref: (flag: string, value: boolean) =>
     invoke<string>("ts_set_pref", { flag, value }),
+  setStringPref: (flag: string, value: string) =>
+    invoke<string>("ts_set_string_pref", { flag, value }),
   setExitNode: (target: string | null) =>
     invoke<string>("ts_set_exit_node", { target }),
   ping: (target: string) => invoke<string>("ts_ping", { target }),
   login: () => invoke<string>("ts_login"),
   logout: () => invoke<string>("ts_logout"),
   version: () => invoke<string>("ts_version"),
+  netcheck: () => invoke<string>("ts_netcheck"),
+  exitNodeSuggest: () => invoke<string>("ts_exit_node_suggest"),
+  fileTargets: () => invoke<string>("ts_file_targets"),
+  fileSend: (paths: string[], target: string) =>
+    invoke<string>("ts_file_send", { paths, target }),
+  fileReceive: (dir: string, conflict?: string) =>
+    invoke<string>("ts_file_receive", { dir, conflict }),
+  serveStatus: () => invoke<ServeStatusView>("ts_serve_status"),
+  serveSet: (target: string, funnel: boolean) =>
+    invoke<string>("ts_serve_set", { target, funnel }),
+  serveReset: (funnel: boolean) => invoke<string>("ts_serve_reset", { funnel }),
 };

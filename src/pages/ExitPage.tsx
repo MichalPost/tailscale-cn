@@ -16,11 +16,13 @@ export function ExitPage({
   busy,
   onSetExit,
   onLan,
+  onSuggest,
 }: {
   status: StatusView | null;
   busy: boolean;
   onSetExit: (target: string | null) => void;
   onLan: (v: boolean) => void;
+  onSuggest: () => void;
 }) {
   const current =
     status?.prefs.exitNodeIp || status?.prefs.exitNodeId || "";
@@ -55,6 +57,15 @@ export function ExitPage({
             onClick={() => onSetExit(null)}
           >
             清除出口
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={busy}
+            onClick={onSuggest}
+          >
+            智能推荐出口
           </Button>
           <div className="flex items-center gap-2 rounded-lg border border-border px-3 py-1.5">
             <Label className="text-xs">允许局域网访问</Label>

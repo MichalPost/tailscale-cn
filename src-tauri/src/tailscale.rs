@@ -37,6 +37,10 @@ pub struct PrefsView {
     pub exit_node_ip: String,
     pub exit_node_allow_lan_access: bool,
     pub advertise_routes: Vec<String>,
+    pub advertise_exit_node: bool,
+    pub advertise_connector: bool,
+    pub relay_server_port: String,
+    pub webclient: bool,
     pub logged_out: bool,
     pub hostname: String,
     pub control_url: String,
@@ -67,6 +71,7 @@ pub struct StatusView {
     pub account: AccountView,
     pub path_summary: PathSummary,
     pub source: String,
+    pub admin_url: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
@@ -78,6 +83,13 @@ pub struct PathSummary {
     pub peer_relay: u32,
     pub idle: u32,
     pub offline: u32,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ServeStatusView {
+    pub raw_json: String,
+    pub summary: String,
 }
 
 fn run_cli(args: &[&str]) -> Result<String, String> {
@@ -187,6 +199,10 @@ fn empty_prefs() -> PrefsView {
         exit_node_ip: String::new(),
         exit_node_allow_lan_access: false,
         advertise_routes: vec![],
+        advertise_exit_node: false,
+        advertise_connector: false,
+        relay_server_port: String::new(),
+        webclient: false,
         logged_out: false,
         hostname: String::new(),
         control_url: String::new(),
@@ -212,6 +228,16 @@ fn load_prefs() -> PrefsView {
         })
         .unwrap_or_default();
     let auto = v.get("AutoUpdate").cloned().unwrap_or(Value::Null);
+    let relay_port = v
+        .get("RelayServerPort")
+        .and_then(|x| {
+            if let Some(n) = x.as_u64() {
+                Some(n.to_string())
+            } else {
+                x.as_str().map(|s| s.to_string())
+            }
+        })
+        .unwrap_or_default();
     PrefsView {
         want_running: bool_field(&v, "WantRunning"),
         corp_dns: bool_field(&v, "CorpDNS"),
@@ -222,6 +248,10 @@ fn load_prefs() -> PrefsView {
         exit_node_ip: str_field(&v, "ExitNodeIP"),
         exit_node_allow_lan_access: bool_field(&v, "ExitNodeAllowLANAccess"),
         advertise_routes: advertise,
+        advertise_exit_node: bool_field(&v, "AdvertiseExitNode"),
+        advertise_connector: bool_field(&v, "AdvertiseConnector"),
+        relay_server_port: relay_port,
+        webclient: bool_field(&v, "RunWebClient") || bool_field(&v, "WebClient"),
         logged_out: bool_field(&v, "LoggedOut"),
         hostname: str_field(&v, "Hostname"),
         control_url: str_field(&v, "ControlURL"),
@@ -244,7 +274,8 @@ fn resolve_user(raw: &Value, user_id: Option<u64>) -> AccountView {
     };
     if let Some(map) = raw.get("User").and_then(|x| x.as_object()) {
         let pick = if let Some(id) = user_id {
-            map.values().find(|u| u.get("ID").and_then(|x| x.as_u64()) == Some(id))
+            map.values()
+                .find(|u| u.get("ID").and_then(|x| x.as_u64()) == Some(id))
         } else {
             map.values().next()
         };
@@ -278,6 +309,19 @@ fn summarize(peers: &[PeerView], self_online: bool) -> PathSummary {
     s
 }
 
+fn admin_console_url(control_url: &str) -> String {
+    let base = if control_url.trim().is_empty() {
+        "https://login.tailscale.com".to_string()
+    } else {
+        control_url.trim_end_matches('/').to_string()
+    };
+    if base.contains("login.tailscale.com") || base.contains("controlplane.tailscale.com") {
+        "https://login.tailscale.com/admin/machines".into()
+    } else {
+        format!("{base}/admin")
+    }
+}
+
 pub fn get_status() -> Result<StatusView, String> {
     let text = run_cli(&["status", "--json"])?;
     let raw: Value =
@@ -303,11 +347,9 @@ pub fn get_status() -> Result<StatusView, String> {
     });
 
     let prefs = load_prefs();
-    let self_online = raw
-        .get("BackendState")
-        .and_then(|x| x.as_str())
-        == Some("Running");
+    let self_online = raw.get("BackendState").and_then(|x| x.as_str()) == Some("Running");
     let path_summary = summarize(&peers, self_online);
+    let admin_url = admin_console_url(&prefs.control_url);
 
     Ok(StatusView {
         backend_state: str_field(&raw, "BackendState"),
@@ -324,6 +366,7 @@ pub fn get_status() -> Result<StatusView, String> {
         account,
         path_summary,
         source: "cli".into(),
+        admin_url,
     })
 }
 
@@ -343,11 +386,33 @@ pub fn set_pref(flag: &str, value: bool) -> Result<String, String> {
         "shields-up",
         "exit-node-allow-lan-access",
         "advertise-exit-node",
+        "advertise-connector",
+        "webclient",
+        "update-check",
+        "auto-update",
+        "snat-subnet-routes",
+        "stateful-filtering",
     ];
     if !allowed.contains(&flag) {
         return Err(format!("不支持的偏好：{flag}"));
     }
     let arg = format!("--{flag}={}", if value { "true" } else { "false" });
+    run_cli(&["set", &arg])
+}
+
+pub fn set_string_pref(flag: &str, value: String) -> Result<String, String> {
+    let allowed = [
+        "advertise-routes",
+        "hostname",
+        "relay-server-port",
+        "relay-server-static-endpoints",
+        "exit-node",
+        "nickname",
+    ];
+    if !allowed.contains(&flag) {
+        return Err(format!("不支持的字符串偏好：{flag}"));
+    }
+    let arg = format!("--{flag}={value}");
     run_cli(&["set", &arg])
 }
 
@@ -366,7 +431,6 @@ pub fn ping_peer(target: &str) -> Result<String, String> {
 }
 
 pub fn login() -> Result<String, String> {
-    // 非交互：拉起浏览器登录流
     run_cli(&["login"])
 }
 
@@ -383,4 +447,98 @@ pub fn probe() -> Result<String, String> {
 
 pub fn version() -> Result<String, String> {
     run_cli(&["version"])
+}
+
+pub fn netcheck() -> Result<String, String> {
+    run_cli(&["netcheck"])
+}
+
+pub fn exit_node_suggest() -> Result<String, String> {
+    run_cli(&["exit-node", "suggest"])
+}
+
+pub fn file_targets() -> Result<String, String> {
+    run_cli(&["file", "cp", "--targets"])
+}
+
+pub fn file_send(paths: Vec<String>, target: String) -> Result<String, String> {
+    if paths.is_empty() {
+        return Err("请至少选择一个文件".into());
+    }
+    if target.trim().is_empty() {
+        return Err("请指定目标设备".into());
+    }
+    let dest = if target.trim().ends_with(':') {
+        target.trim().to_string()
+    } else {
+        format!("{}:", target.trim())
+    };
+    let mut args: Vec<String> = vec!["file".into(), "cp".into()];
+    args.extend(paths);
+    args.push(dest);
+    let owned: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    run_cli(&owned)
+}
+
+pub fn file_receive(dir: String, conflict: Option<String>) -> Result<String, String> {
+    if dir.trim().is_empty() {
+        return Err("请指定接收目录".into());
+    }
+    let conflict = conflict.unwrap_or_else(|| "rename".into());
+    let cflag = format!("--conflict={conflict}");
+    run_cli(&["file", "get", &cflag, dir.trim()])
+}
+
+fn summarize_serve_json(text: &str) -> String {
+    if let Ok(v) = serde_json::from_str::<Value>(text) {
+        let mut lines = Vec::new();
+        if let Some(web) = v.get("Web").and_then(|x| x.as_object()) {
+            for (host, cfg) in web {
+                if let Some(handlers) = cfg.get("Handlers").and_then(|x| x.as_object()) {
+                    for (path, h) in handlers {
+                        let proxy = h
+                            .get("Proxy")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("—");
+                        lines.push(format!("{host}{path} → {proxy}"));
+                    }
+                }
+            }
+        }
+        if lines.is_empty() {
+            "当前无 Serve/Funnel 映射".into()
+        } else {
+            lines.join("\n")
+        }
+    } else {
+        text.chars().take(400).collect()
+    }
+}
+
+pub fn serve_status() -> Result<ServeStatusView, String> {
+    let text = run_cli(&["serve", "status", "--json"]).or_else(|_| run_cli(&["serve", "status"]))?;
+    Ok(ServeStatusView {
+        summary: summarize_serve_json(&text),
+        raw_json: text,
+    })
+}
+
+pub fn serve_set(target: String, funnel: bool) -> Result<String, String> {
+    let t = target.trim();
+    if t.is_empty() {
+        return Err("请填写本地端口或 URL，例如 3000".into());
+    }
+    if funnel {
+        run_cli(&["funnel", "--bg", t])
+    } else {
+        run_cli(&["serve", "--bg", t])
+    }
+}
+
+pub fn serve_reset(funnel: bool) -> Result<String, String> {
+    if funnel {
+        run_cli(&["funnel", "reset"])
+    } else {
+        run_cli(&["serve", "reset"])
+    }
 }
