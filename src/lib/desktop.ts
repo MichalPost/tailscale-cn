@@ -62,14 +62,25 @@ export async function pickFiles(): Promise<string[]> {
   return Array.isArray(selected) ? selected : [selected];
 }
 
-export async function pickDirectory(): Promise<string | null> {
+export async function pickDirectory(title = "选择文件夹"): Promise<string | null> {
   const selected = await open({
     directory: true,
     multiple: false,
-    title: "选择保存目录",
+    title,
   });
   if (!selected || Array.isArray(selected)) return null;
   return selected;
+}
+
+/** LocalSend-style: pick a folder to send (Taildrop accepts directory paths). */
+export async function pickSendFolder(): Promise<string | null> {
+  return pickDirectory("选择要发送的文件夹");
+}
+
+export function pathBaseName(p: string) {
+  const norm = p.replace(/\\/g, "/");
+  const i = norm.lastIndexOf("/");
+  return i >= 0 ? norm.slice(i + 1) : norm;
 }
 
 export async function pickSavePath(defaultPath?: string): Promise<string | null> {
