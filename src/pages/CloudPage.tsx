@@ -31,6 +31,7 @@ import {
   type TailnetSettingsView,
 } from "@/lib/cloudApi";
 import { cn } from "@/lib/utils";
+import { AclVisualEditor } from "@/pages/cloud/AclVisualEditor";
 import {
   AdvancedApiPanel,
   ContactsPostureOauthPanel,
@@ -70,6 +71,7 @@ export function CloudPage() {
   const [splitDnsDraft, setSplitDnsDraft] = useState("{\n}\n");
   const [previewFor, setPreviewFor] = useState("");
   const [previewOut, setPreviewOut] = useState("");
+  const [aclMode, setAclMode] = useState<"visual" | "source">("visual");
 
   useEffect(() => {
     void getCloudCreds().then((c) => {
@@ -626,18 +628,46 @@ export function CloudPage() {
           <TabsContent value="acl" className="space-y-3">
             <Card>
               <CardHeader className="pb-2">
-                <CardTitle className="text-sm">访问策略（ACL / 策略文件）</CardTitle>
+                <CardTitle className="text-sm">访问策略</CardTitle>
                 <CardDescription>
-                  HuJSON 格式。支持校验与预览；带 ETag 避免互相覆盖。
+                  用中文图形界面配置谁能访问谁；也可切换源码（HuJSON）。保存时带版本校验，避免互相覆盖。
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
-                <textarea
-                  className="min-h-[22rem] w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs leading-relaxed"
-                  value={acl}
-                  onChange={(e) => setAcl(e.target.value)}
-                  spellCheck={false}
-                />
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={aclMode === "visual" ? "default" : "outline"}
+                    onClick={() => setAclMode("visual")}
+                  >
+                    图形编辑
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={aclMode === "source" ? "default" : "outline"}
+                    onClick={() => setAclMode("source")}
+                  >
+                    源码
+                  </Button>
+                </div>
+
+                {aclMode === "visual" ? (
+                  <AclVisualEditor
+                    text={acl}
+                    disabled={busy}
+                    onChange={setAcl}
+                  />
+                ) : (
+                  <textarea
+                    className="min-h-[22rem] w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs leading-relaxed"
+                    value={acl}
+                    onChange={(e) => setAcl(e.target.value)}
+                    spellCheck={false}
+                  />
+                )}
+
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
                     type="button"
