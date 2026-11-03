@@ -136,12 +136,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CI: true
-          # 可选：仓库 Secrets 配好后生成 updater 签名产物；未配置则只打安装包
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tauriScript: bunx tauri
-          # createUpdaterArtifacts 在 tauri.conf.json 为 false；配好签名 Secret 后可改为 true 再发 updater 产物
           args: --target x86_64-pc-windows-msvc
           tagName: ${{ needs.prepare.outputs.tag }}
           releaseName: TailCN ${{ needs.prepare.outputs.tag }}

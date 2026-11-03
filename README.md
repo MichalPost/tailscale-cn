@@ -31,8 +31,8 @@ bun run tauri build
 2. 编译开源内核并打进 NSIS / MSI  
 3. 安装时注册 Windows 服务；成功后自动发布  
 
-可选 Secrets（自动更新签名）：`TAURI_SIGNING_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。  
-未配置时仍会打出 NSIS/MSI；配置后 CI 才会生成 updater 签名产物。公钥已写在 `tauri.conf.json` → `plugins.updater.pubkey`。
+自动更新签名 Secrets：`TAURI_SIGNING_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`（可为空）。  
+CI 会生成安装包与 updater 签名产物；公钥在 `tauri.conf.json` → `plugins.updater.pubkey`。
 
 ## 功能
 
