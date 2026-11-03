@@ -1,11 +1,12 @@
 import { useDeferredValue, useMemo, useState, useTransition } from "react";
-import { Copy, Loader2, Radio, Search } from "lucide-react";
+import { Copy, Loader2, LogIn, Radio, Search, Unplug } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
+  backendStateLabel,
   formatBytes,
   keyExpiryLabel,
   pathKindLabel,
@@ -21,12 +22,16 @@ export function DevicesPage({
   onPing,
   onUseExit,
   onOpenCloud,
+  onConnect,
+  onLogin,
 }: {
   status: StatusView | null;
   busy: boolean;
   onPing: (target: string) => void;
   onUseExit: (target: string) => void;
   onOpenCloud?: () => void;
+  onConnect?: () => void;
+  onLogin?: () => void;
 }) {
   const [q, setQ] = useState("");
   const deferredQ = useDeferredValue(q);
@@ -76,6 +81,8 @@ export function DevicesPage({
   }, [self, status?.peers, filter, deferredQ]);
 
   const searching = q !== deferredQ;
+  const backend = status?.backendState;
+  const notOnline = !status || backend !== "Running";
 
   const copy = async (text: string) => {
     try {
@@ -94,6 +101,46 @@ export function DevicesPage({
           查看路径（直连 / 中继）、标签与密钥到期；审批与改标签请到云端管理
         </p>
       </header>
+
+      {notOnline ? (
+        <Card className="border-amber-500/40 bg-amber-500/5">
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 py-4">
+            <div className="space-y-1 text-sm">
+              <p className="font-medium">
+                本机尚未上线（{backendStateLabel(backend)}）
+              </p>
+              <p className="text-muted-foreground">
+                设备页显示「离线 / 无地址」是正常的：组网服务可能已在跑，但还没完成连接或登录。请先点「连接上线」或「浏览器登录」。
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {onConnect ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={busy}
+                  onClick={onConnect}
+                >
+                  {busy ? <Loader2 className="animate-spin" /> : <Unplug />}
+                  连接上线
+                </Button>
+              ) : null}
+              {onLogin ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={onLogin}
+                >
+                  <LogIn />
+                  浏览器登录
+                </Button>
+              ) : null}
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-[12rem] flex-1">

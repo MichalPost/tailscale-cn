@@ -308,6 +308,10 @@ export default function App() {
                 void wrap(() => tsApi.setExitNode(t), `已设置出口 ${t}`)
               }
               onOpenCloud={() => goPage("cloud")}
+              onConnect={() =>
+                void wrap(() => tsApi.setRunning(true), "已连接", "连接上线")
+              }
+              onLogin={browserLogin}
             />
           ) : null}
           {page === "exit" ? (
