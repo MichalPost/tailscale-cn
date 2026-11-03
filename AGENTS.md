@@ -319,7 +319,7 @@ src/main.tsx → App.tsx
 | 仅前端预览 | `bun run dev`（无 Tauri 时 invoke 会失败——属预期，勿谎称组网已通） |
 | Rust 编译检查 | `cd src-tauri && cargo check`（Linux 上可做；Windows 专用 API 可能 cfg 掉） |
 | 桌面联调 | Windows：`bun run desktop`；需本机 tailscale/内嵌内核 |
-| 内核准备 | Windows + Go：`./scripts/prepare-windows-kernel.sh` |
+| 内核准备 | `./scripts/prepare-windows-kernel.sh`（版本未变不编译；首次/升级需 Windows+Go） |
 | 安装包 | Windows：`bun run desktop:build`；产物在 `src-tauri/target/release/bundle/` |
 | CI | 推 `main` 或手动跑 **构建并发布 Windows** workflow |
 
