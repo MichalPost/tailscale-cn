@@ -82,11 +82,11 @@ export function NetworkPage({
             onChange={(v) => onPref("accept-routes", v)}
           />
           <Row
-            label="增强防护"
-            desc="只允许组网内的入站连接"
-            checked={!!prefs?.shieldsUp}
+            label="允许外来连接"
+            desc="关闭后开启增强防护，拒绝组网入站"
+            checked={!prefs?.shieldsUp}
             disabled={busy}
-            onChange={(v) => onPref("shields-up", v)}
+            onChange={(v) => onPref("shields-up", !v)}
           />
         </CardContent>
       </Card>
@@ -202,9 +202,24 @@ export function NetworkPage({
             disabled={busy}
             onChange={(v) => onPref("advertise-connector", v)}
           />
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                void tsApi
+                  .appcRoutes()
+                  .then((t) => toast.message(t.slice(0, 500)))
+                  .catch((e) => toast.error(String(e)))
+              }
+            >
+              查看已学到的连接器路由
+            </Button>
+          </div>
           <p className="text-[11px] text-muted-foreground">
-            提示：在「云端管理 → 访问策略」配置相关授权；企业版还可在后台管理
-            connector 域名集合。
+            域名列表由管理后台 / 访问策略下发；本按钮调用开源 CLI 的 appc-routes。
           </p>
         </CardContent>
       </Card>

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -9,7 +10,7 @@ import {
 } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import type { StatusView } from "@/lib/tailscale";
+import { tsApi, type StatusView } from "@/lib/tailscale";
 
 export function ExitPage({
   status,
@@ -29,6 +30,7 @@ export function ExitPage({
   const current =
     status?.prefs.exitNodeIp || status?.prefs.exitNodeId || "";
   const candidates = (status?.peers || []).filter((p) => p.exitNodeOption);
+  const [listOut, setListOut] = useState("");
 
   return (
     <div className="mx-auto max-w-3xl space-y-4">
@@ -89,6 +91,20 @@ export function ExitPage({
           >
             智能推荐出口
           </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() =>
+              void tsApi
+                .exitNodeList()
+                .then(setListOut)
+                .catch((e) => setListOut(String(e)))
+            }
+          >
+            列出全部出口
+          </Button>
           <div className="flex items-center gap-2 rounded-lg border border-border px-3 py-1.5">
             <Label className="text-xs">允许访问局域网</Label>
             <Switch
@@ -97,6 +113,11 @@ export function ExitPage({
               onCheckedChange={onLan}
             />
           </div>
+          {listOut ? (
+            <pre className="mt-2 max-h-40 overflow-auto rounded-lg border bg-muted/40 p-3 font-mono text-[11px] whitespace-pre-wrap">
+              {listOut}
+            </pre>
+          ) : null}
         </CardContent>
       </Card>
 

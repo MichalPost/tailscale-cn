@@ -36,6 +36,7 @@ export function PrefsPage({
   const p = status?.prefs;
   const { theme, setTheme } = useTheme();
   const [hostname, setHostname] = useState(p?.hostname || "");
+  const [nickname, setNickname] = useState(p?.nickname || "");
   const [autostart, setAutostartUi] = useState(false);
   const [notify, setNotifyUi] = useState(true);
   const [updateBusy, setUpdateBusy] = useState(false);
@@ -43,7 +44,8 @@ export function PrefsPage({
 
   useEffect(() => {
     setHostname(p?.hostname || "");
-  }, [p?.hostname]);
+    setNickname(p?.nickname || "");
+  }, [p?.hostname, p?.nickname]);
 
   useEffect(() => {
     void getAutostart().then(setAutostartUi);
@@ -172,6 +174,20 @@ export function PrefsPage({
         </CardHeader>
         <CardContent className="space-y-2">
           <Row
+            label="允许外来连接"
+            desc="关闭则增强防护（shields-up），组网入站会被拒绝"
+            checked={!p?.shieldsUp}
+            disabled={busy}
+            onChange={(v) => onPref("shields-up", !v)}
+          />
+          <Row
+            label="无人值守运行"
+            desc="Windows：注销用户后组网服务仍继续（对应官方 Run Unattended）"
+            checked={!!p?.unattended}
+            disabled={busy}
+            onChange={(v) => onPref("unattended", v)}
+          />
+          <Row
             label="分享为本机出口"
             desc="让别人可以把流量从你这台机器出去（需管理后台允许）"
             checked={!!p?.advertiseExitNode}
@@ -190,24 +206,42 @@ export function PrefsPage({
 
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-sm">主机名</CardTitle>
-          <CardDescription>在组网里显示的名字</CardDescription>
+          <CardTitle className="text-sm">主机名与账号昵称</CardTitle>
+          <CardDescription>主机名出现在组网设备列表；昵称用于多账号切换显示</CardDescription>
         </CardHeader>
-        <CardContent className="flex flex-wrap gap-2">
-          <Input
-            className="max-w-xs"
-            value={hostname}
-            onChange={(e) => setHostname(e.target.value)}
-            placeholder="my-pc"
-          />
-          <Button
-            type="button"
-            size="sm"
-            disabled={busy}
-            onClick={() => onStringPref("hostname", hostname.trim())}
-          >
-            保存
-          </Button>
+        <CardContent className="space-y-3">
+          <div className="flex flex-wrap gap-2">
+            <Input
+              className="max-w-xs"
+              value={hostname}
+              onChange={(e) => setHostname(e.target.value)}
+              placeholder="主机名"
+            />
+            <Button
+              type="button"
+              size="sm"
+              disabled={busy}
+              onClick={() => onStringPref("hostname", hostname.trim())}
+            >
+              保存主机名
+            </Button>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Input
+              className="max-w-xs"
+              value={nickname}
+              onChange={(e) => setNickname(e.target.value)}
+              placeholder="账号昵称，如 公司"
+            />
+            <Button
+              type="button"
+              size="sm"
+              disabled={busy}
+              onClick={() => onStringPref("nickname", nickname.trim())}
+            >
+              保存昵称
+            </Button>
+          </div>
         </CardContent>
       </Card>
 

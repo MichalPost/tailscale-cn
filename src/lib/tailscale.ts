@@ -50,6 +50,8 @@ export interface PrefsView {
   controlUrl: string;
   autoUpdateCheck: boolean;
   autoUpdateApply: boolean;
+  unattended: boolean;
+  nickname: string;
 }
 
 export interface AccountView {
@@ -222,6 +224,11 @@ export const tsApi = {
   dnsQuery: (name: string) => invoke<string>("ts_dns_query", { name }),
   lockGuide: () => invoke<LockGuide>("ts_lock_guide"),
   clientUpdateCheck: () => invoke<string>("ts_client_update_check"),
+  bugreport: () => invoke<string>("ts_bugreport"),
+  forceReauth: () => invoke<string>("ts_force_reauth"),
+  exitNodeList: () => invoke<string>("ts_exit_node_list"),
+  metricsPrint: () => invoke<string>("ts_metrics_print"),
+  appcRoutes: () => invoke<string>("ts_appc_routes"),
 };
 
 /** 密钥到期倒计时文案 */

@@ -99,6 +99,9 @@ pub struct PrefsView {
     pub control_url: String,
     pub auto_update_check: bool,
     pub auto_update_apply: bool,
+    /// Windows: keep running after user logoff (`ForceDaemon` / `--unattended`).
+    pub unattended: bool,
+    pub nickname: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -378,6 +381,8 @@ fn empty_prefs() -> PrefsView {
         control_url: String::new(),
         auto_update_check: false,
         auto_update_apply: false,
+        unattended: false,
+        nickname: String::new(),
     }
 }
 
@@ -433,6 +438,8 @@ fn load_prefs() -> PrefsView {
             .get("Apply")
             .and_then(|x| x.as_bool())
             .unwrap_or(false),
+        unattended: bool_field(&v, "ForceDaemon") || bool_field(&v, "Unattended"),
+        nickname: str_field(&v, "Nickname"),
     }
 }
 
@@ -567,6 +574,7 @@ pub fn set_pref(flag: &str, value: bool) -> Result<String, String> {
         "auto-update",
         "snat-subnet-routes",
         "stateful-filtering",
+        "unattended",
     ];
     if !allowed.contains(&flag) {
         return Err(format!("不支持的偏好：{flag}"));
@@ -1028,6 +1036,73 @@ pub fn client_update_check() -> Result<String, String> {
     run_cli(&["update", "--check"]).or_else(|_| {
         Ok(
             "当前 CLI 不支持 update --check。组网内核更新请用「偏好 → 组网侧自动更新」，或重装带新内核的 TailCN 安装包。TailCN 界面更新走「关于 / 检查更新」。"
+                .into(),
+        )
+    })
+}
+
+pub fn bugreport() -> Result<String, String> {
+    run_cli(&["bugreport"])
+}
+
+pub fn force_reauth() -> Result<String, String> {
+    // Non-blocking spawn similar to login: open browser for re-auth.
+    let existing = read_auth_url();
+    if !existing.is_empty() {
+        return Ok(existing);
+    }
+    let program = cli_program();
+    let mut cmd = Command::new(&program);
+    cmd.args(["up", "--force-reauth"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let _ = cmd.spawn().map_err(|e| format!("无法发起重新验证：{e}"))?;
+    for _ in 0..40 {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let url = read_auth_url();
+        if !url.is_empty() {
+            return Ok(url);
+        }
+        if backend_state_quick() == "Running" && read_auth_url().is_empty() {
+            return Ok("已重新验证或无需浏览器".into());
+        }
+    }
+    Ok("已发起重新验证；若浏览器未打开，请到账号页再点登录。".into())
+}
+
+pub fn exit_node_list() -> Result<String, String> {
+    run_cli(&["exit-node", "list"]).or_else(|_| {
+        // Fallback: summarize from status peers.
+        let s = get_status()?;
+        let mut lines = Vec::new();
+        for p in s.peers.iter().filter(|p| p.exit_node_option) {
+            lines.push(format!(
+                "{}  {}  {}",
+                if p.online { "online" } else { "offline" },
+                p.hostname,
+                p.ips.first().cloned().unwrap_or_default()
+            ));
+        }
+        if lines.is_empty() {
+            Ok("暂无可用出口节点".into())
+        } else {
+            Ok(lines.join("\n"))
+        }
+    })
+}
+
+pub fn metrics_print() -> Result<String, String> {
+    run_cli(&["metrics", "print"]).or_else(|_| run_cli(&["metrics"]))
+}
+
+pub fn appc_routes() -> Result<String, String> {
+    run_cli(&["appc-routes"]).or_else(|_| {
+        Ok(
+            "当前内核无 appc-routes 子命令。本机若已宣告连接器，域名列表请在管理后台 / 访问策略查看。"
                 .into(),
         )
     })

@@ -399,6 +399,36 @@ fn ts_client_update_check() -> Result<String, String> {
     tailscale::client_update_check()
 }
 
+#[tauri::command]
+fn ts_bugreport() -> Result<String, String> {
+    tailscale::bugreport()
+}
+
+#[tauri::command]
+fn ts_force_reauth() -> Result<String, String> {
+    let out = tailscale::force_reauth()?;
+    if out.starts_with("http://") || out.starts_with("https://") {
+        let _ = tauri_plugin_opener::open_url(&out, None::<&str>);
+        return Ok("已打开浏览器重新验证账号".into());
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+fn ts_exit_node_list() -> Result<String, String> {
+    tailscale::exit_node_list()
+}
+
+#[tauri::command]
+fn ts_metrics_print() -> Result<String, String> {
+    tailscale::metrics_print()
+}
+
+#[tauri::command]
+fn ts_appc_routes() -> Result<String, String> {
+    tailscale::appc_routes()
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
@@ -616,12 +646,13 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         p.map(|x| x.run_ssh).unwrap_or(false),
         None::<&str>,
     )?));
+    // Match official tray: "Allow incoming connections" == !ShieldsUp
     pref_items.push(Box::new(CheckMenuItem::with_id(
         app,
         "pref_shields",
-        "增强防护",
+        "允许外来连接",
         true,
-        p.map(|x| x.shields_up).unwrap_or(false),
+        p.map(|x| !x.shields_up).unwrap_or(true),
         None::<&str>,
     )?));
     pref_items.push(Box::new(CheckMenuItem::with_id(
@@ -630,6 +661,14 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         "简易网页管理",
         true,
         p.map(|x| x.webclient).unwrap_or(false),
+        None::<&str>,
+    )?));
+    pref_items.push(Box::new(CheckMenuItem::with_id(
+        app,
+        "pref_unattended",
+        "无人值守运行",
+        true,
+        p.map(|x| x.unattended).unwrap_or(false),
         None::<&str>,
     )?));
     pref_items.push(Box::new(PredefinedMenuItem::separator(app)?));
@@ -775,6 +814,11 @@ pub fn run() {
             ts_dns_query,
             ts_lock_guide,
             ts_client_update_check,
+            ts_bugreport,
+            ts_force_reauth,
+            ts_exit_node_list,
+            ts_metrics_print,
+            ts_appc_routes,
             api_test,
             api_list_devices,
             api_delete_device,
@@ -927,6 +971,14 @@ pub fn run() {
                                 .map(|s| s.prefs.webclient)
                                 .unwrap_or(false);
                             let _ = tailscale::set_pref("webclient", !cur);
+                            refresh_tray(app);
+                            let _ = app.emit("tray-refresh", ());
+                        }
+                        "pref_unattended" => {
+                            let cur = tailscale::get_status()
+                                .map(|s| s.prefs.unattended)
+                                .unwrap_or(false);
+                            let _ = tailscale::set_pref("unattended", !cur);
                             refresh_tray(app);
                             let _ = app.emit("tray-refresh", ());
                         }

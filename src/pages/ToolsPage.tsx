@@ -292,6 +292,34 @@ export function ToolsPage({
             >
               组网内核更新检查
             </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                void tsApi
+                  .bugreport()
+                  .then(setExtra)
+                  .catch((e) => setExtra(String(e)))
+              }
+            >
+              生成诊断编号
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                void tsApi
+                  .metricsPrint()
+                  .then(setExtra)
+                  .catch((e) => setExtra(String(e)))
+              }
+            >
+              本机指标
+            </Button>
           </div>
           <div className="flex flex-wrap gap-2">
             <Input

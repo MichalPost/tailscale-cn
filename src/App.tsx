@@ -358,6 +358,7 @@ export default function App() {
               busy={busy}
               onLogin={browserLogin}
               onLogout={() => void wrap(() => tsApi.logout(), "已登出")}
+              onReauth={() => void wrap(() => tsApi.forceReauth())}
               onOpenAdmin={() => {
                 const url =
                   status?.adminUrl || "https://login.tailscale.com/admin/machines";

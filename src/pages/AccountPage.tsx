@@ -14,6 +14,7 @@ export function AccountPage({
   busy,
   onLogin,
   onLogout,
+  onReauth,
   onOpenAdmin,
   onOpenCloud,
 }: {
@@ -21,6 +22,7 @@ export function AccountPage({
   busy: boolean;
   onLogin: () => void;
   onLogout: () => void;
+  onReauth: () => void;
   onOpenAdmin: () => void;
   onOpenCloud: () => void;
 }) {
@@ -70,6 +72,15 @@ export function AccountPage({
             <Button type="button" size="sm" disabled={busy} onClick={onLogin}>
               {busy ? <Loader2 className="animate-spin" /> : <LogIn />}
               浏览器登录
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onClick={onReauth}
+            >
+              强制重新验证
             </Button>
             <Button
               type="button"
