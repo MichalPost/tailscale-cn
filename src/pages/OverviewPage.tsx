@@ -25,11 +25,17 @@ export function OverviewPage({
   onLogin: () => void;
 }) {
   const sum = status?.pathSummary;
-  const needKernel = !status || (kernel && !kernel.ready);
+  const backend = status?.backendState;
+  const needKernel =
+    !status ||
+    (kernel != null && !kernel.ready) ||
+    backend === "NoState" ||
+    backend === "Stopped";
   const needLogin =
-    status?.backendState === "NeedsLogin" ||
-    !!status?.prefs.loggedOut ||
-    !!status?.authUrl;
+    !needKernel &&
+    (backend === "NeedsLogin" ||
+      !!status?.prefs.loggedOut ||
+      !!status?.authUrl);
 
   return (
     <div className="@container/overview mx-auto max-w-4xl space-y-4 motion-safe:animate-fade-in">
@@ -50,19 +56,19 @@ export function OverviewPage({
       />
 
       {needKernel ? (
-        <Card>
+        <Card className="border-amber-500/40 bg-amber-500/5">
           <CardContent className="flex flex-wrap items-center justify-between gap-3 py-4">
             <div className="space-y-1 text-sm">
               <p className="font-medium">组网服务未就绪</p>
               <p className="text-muted-foreground">
                 {error ||
                   kernel?.detail ||
-                  "安装包已包含组网组件。若首次使用，请允许管理员权限安装服务。"}
+                  "Windows 上与官方共用服务名 Tailscale。关掉官方客户端后服务可能停掉——不必再开官方窗口，点右侧用 TailCN 内嵌内核拉起即可。"}
               </p>
             </div>
             <Button type="button" size="sm" disabled={busy} onClick={onEnsureKernel}>
               {busy ? <Loader2 className="animate-spin" /> : null}
-              安装 / 启动组网服务
+              启动组网服务
             </Button>
           </CardContent>
         </Card>

@@ -1,52 +1,26 @@
 import type { ReactNode } from "react";
-import {
-  CircleUserRound,
-  Cloud,
-  FolderKanban,
-  FolderOpen,
-  Globe2,
-  Info,
-  Network,
-  RadioTower,
-  Route,
-  Server,
-  Settings2,
-  Shield,
-  UsersRound,
-} from "lucide-react";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { NavItemIcon } from "@/components/nav-icons";
 import { Button } from "@/components/ui/button";
+import type { PageId } from "@/lib/pages";
 import { cn } from "@/lib/utils";
 
-export type PageId =
-  | "overview"
-  | "devices"
-  | "exit"
-  | "network"
-  | "prefs"
-  | "files"
-  | "drive"
-  | "serve"
-  | "tools"
-  | "profiles"
-  | "cloud"
-  | "account"
-  | "about";
+export type { PageId };
 
-const NAV: Array<{ id: PageId; label: string; icon: typeof Network }> = [
-  { id: "overview", label: "总览", icon: Shield },
-  { id: "devices", label: "设备", icon: Network },
-  { id: "exit", label: "出口节点", icon: Globe2 },
-  { id: "network", label: "网络", icon: Route },
-  { id: "prefs", label: "偏好", icon: Settings2 },
-  { id: "files", label: "文件传输", icon: FolderOpen },
-  { id: "drive", label: "文件夹共享", icon: FolderKanban },
-  { id: "serve", label: "服务分享", icon: Server },
-  { id: "tools", label: "诊断与中继", icon: RadioTower },
-  { id: "profiles", label: "账号切换", icon: UsersRound },
-  { id: "cloud", label: "云端管理", icon: Cloud },
-  { id: "account", label: "账号", icon: CircleUserRound },
-  { id: "about", label: "关于", icon: Info },
+const NAV: Array<{ id: PageId; label: string }> = [
+  { id: "overview", label: "总览" },
+  { id: "devices", label: "设备" },
+  { id: "exit", label: "出口节点" },
+  { id: "network", label: "网络" },
+  { id: "prefs", label: "偏好" },
+  { id: "files", label: "文件传输" },
+  { id: "drive", label: "文件夹共享" },
+  { id: "serve", label: "服务分享" },
+  { id: "tools", label: "诊断与中继" },
+  { id: "profiles", label: "账号切换" },
+  { id: "cloud", label: "云端管理" },
+  { id: "account", label: "账号" },
+  { id: "about", label: "关于" },
 ];
 
 export function AppShell({
@@ -79,21 +53,22 @@ export function AppShell({
           aria-label="主导航"
         >
           {NAV.map((item) => {
-            const Icon = item.icon;
             const active = page === item.id;
             return (
               <Button
                 key={item.id}
                 type="button"
-                variant={active ? "default" : "ghost"}
+                variant={active ? "secondary" : "ghost"}
                 aria-current={active ? "page" : undefined}
                 onClick={() => onPage(item.id)}
                 className={cn(
-                  "h-auto w-full justify-start gap-2 px-2.5 py-2 font-normal motion-safe:active:scale-[0.98]",
-                  !active && "text-foreground/90",
+                  "h-auto w-full justify-start gap-2.5 px-2 py-1.5 font-normal motion-safe:active:scale-[0.98]",
+                  active
+                    ? "bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground shadow-sm"
+                    : "text-foreground/85",
                 )}
               >
-                <Icon className="size-4 opacity-90" />
+                <NavItemIcon id={item.id} active={active} />
                 {item.label}
               </Button>
             );

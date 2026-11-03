@@ -163,6 +163,8 @@ export function backendStateLabel(s?: string) {
       return "等待授权";
     case "Stopping":
       return "停止中";
+    case "NoState":
+      return "服务未就绪";
     default:
       return s || "未知";
   }
@@ -207,6 +209,7 @@ export const tsApi = {
   serveReset: (funnel: boolean) => invoke<string>("ts_serve_reset", { funnel }),
   kernelInfo: () => invoke<KernelInfo>("ts_kernel_info"),
   ensureKernel: () => invoke<string>("ts_ensure_kernel"),
+  wakeKernel: () => invoke<string>("ts_wake_kernel"),
   listProfiles: () => invoke<ProfileView[]>("ts_list_profiles"),
   switchProfile: (id: string) => invoke<string>("ts_switch_profile", { id }),
   removeProfile: (id: string) => invoke<string>("ts_remove_profile", { id }),

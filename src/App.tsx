@@ -127,9 +127,17 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    void refresh();
+    let cancelled = false;
+    void (async () => {
+      // Soft-start the shared Windows service before first status read.
+      await tsApi.wakeKernel().catch(() => null);
+      if (!cancelled) await refresh();
+    })();
     const t = window.setInterval(() => void refresh(), 10000);
-    return () => window.clearInterval(t);
+    return () => {
+      cancelled = true;
+      window.clearInterval(t);
+    };
   }, [refresh]);
 
   useEffect(() => {

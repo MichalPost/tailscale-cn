@@ -120,6 +120,11 @@ fn ts_ensure_kernel() -> Result<String, String> {
 }
 
 #[tauri::command]
+fn ts_wake_kernel() -> Result<String, String> {
+    tailscale::wake_kernel()
+}
+
+#[tauri::command]
 async fn api_test(auth: api::ApiAuth) -> Result<String, String> {
     api::test_auth(auth).await
 }
@@ -799,6 +804,7 @@ pub fn run() {
             ts_serve_reset,
             ts_kernel_info,
             ts_ensure_kernel,
+            ts_wake_kernel,
             ts_list_profiles,
             ts_switch_profile,
             ts_remove_profile,

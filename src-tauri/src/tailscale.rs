@@ -199,8 +199,9 @@ pub fn kernel_info() -> KernelInfo {
         .unwrap_or_default()
         .trim()
         .to_string();
-    let probe = probe();
-    let ready = probe.is_ok();
+    let cli_ok = probe().is_ok();
+    let health = daemon_health();
+    let ready = health.is_ok();
     KernelInfo {
         bundled,
         cli_path: cli.display().to_string(),
@@ -210,14 +211,44 @@ pub fn kernel_info() -> KernelInfo {
             .unwrap_or_default(),
         version_file,
         ready,
-        detail: match probe {
-            Ok(v) => format!("可用 · {}", v.lines().next().unwrap_or("ok")),
-            Err(e) => e,
+        detail: match health {
+            Ok(state) => format!("服务正常 · {state}"),
+            Err(e) => {
+                if cli_ok {
+                    e
+                } else {
+                    format!("未找到可用 CLI。{e}")
+                }
+            }
         },
     }
 }
 
+/// Soft-start the Windows Tailscale service (no UAC). Safe to call on every launch.
+pub fn wake_kernel() -> Result<String, String> {
+    #[cfg(not(windows))]
+    {
+        return daemon_health();
+    }
+    #[cfg(windows)]
+    {
+        if daemon_health().is_ok() {
+            return Ok("组网服务已在运行".into());
+        }
+        let _ = Command::new("net")
+            .args(["start", "Tailscale"])
+            .output();
+        std::thread::sleep(std::time::Duration::from_millis(800));
+        match daemon_health() {
+            Ok(_) => Ok("已启动组网服务".into()),
+            Err(e) => Err(e),
+        }
+    }
+}
+
 /// Install/start the bundled open-source daemon as the Windows "Tailscale" service.
+/// Re-registers our bundled `tailscaled.exe` so closing the official GUI cannot strand us
+/// on a missing/official-only ImagePath.
 pub fn ensure_kernel() -> Result<String, String> {
     #[cfg(not(windows))]
     {
@@ -231,8 +262,7 @@ pub fn ensure_kernel() -> Result<String, String> {
 
 #[cfg(windows)]
 fn ensure_kernel_windows() -> Result<String, String> {
-    // If CLI already works, we are done.
-    if probe().is_ok() {
+    if daemon_health().is_ok() {
         return Ok("组网服务已可用".into());
     }
 
@@ -244,16 +274,20 @@ fn ensure_kernel_windows() -> Result<String, String> {
     let _ = Command::new("net")
         .args(["start", "Tailscale"])
         .output();
-    if probe().is_ok() {
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    if daemon_health().is_ok() {
         return Ok("已启动组网服务".into());
     }
 
-    // Elevate: install-system-daemon then start.
+    // Elevate: (re)install OUR bundled daemon as the system service, then start.
+    // Official client uses the same service name; re-pointing ImagePath keeps TailCN
+    // independent after the official tray is closed/uninstalled.
     let daemon_str = daemon.display().to_string().replace('\'', "''");
     let ps = format!(
-        "$p = Start-Process -FilePath '{daemon_str}' -ArgumentList 'install-system-daemon' -Verb RunAs -Wait -PassThru; \
-         if ($p.ExitCode -ne 0 -and $p.ExitCode -ne $null) {{ exit $p.ExitCode }}; \
+        "$ErrorActionPreference = 'Continue'; \
+         $p = Start-Process -FilePath '{daemon_str}' -ArgumentList 'install-system-daemon' -Verb RunAs -Wait -PassThru; \
          Start-Process -FilePath 'net.exe' -ArgumentList 'start','Tailscale' -Verb RunAs -Wait; \
+         if ($p -ne $null -and $p.ExitCode -ne 0 -and $p.ExitCode -ne $null) {{ exit $p.ExitCode }}; \
          exit 0"
     );
     let out = Command::new("powershell")
@@ -264,18 +298,17 @@ fn ensure_kernel_windows() -> Result<String, String> {
         let err = String::from_utf8_lossy(&out.stderr);
         let stdout = String::from_utf8_lossy(&out.stdout);
         return Err(format!(
-            "安装组网服务失败（需要管理员权限）。{} {}",
+            "安装组网服务失败（需要管理员权限）。关闭官方 Tailscale 后若断连，请允许提权，用内嵌内核重新注册服务。{} {}",
             err.trim(),
             stdout.trim()
         ));
     }
 
-    // Give the service a moment, then probe.
     std::thread::sleep(std::time::Duration::from_secs(2));
-    if probe().is_ok() {
-        Ok("组网服务已安装并启动".into())
+    if daemon_health().is_ok() {
+        Ok("已用内嵌内核注册并启动组网服务（不再依赖官方客户端窗口）".into())
     } else {
-        Err("服务已尝试安装，但暂时还读不到状态。请重启应用后再试，或注销后重新登录 Windows。".into())
+        Err("服务已尝试安装，但暂时还读不到状态。请重启应用后再试；若仍失败，请在「服务」里确认 Tailscale 已启动。".into())
     }
 }
 
@@ -676,11 +709,29 @@ pub fn logout() -> Result<String, String> {
     run_cli(&["logout"])
 }
 
+/// CLI binary present (does not mean the Windows service / IPN is up).
 pub fn probe() -> Result<String, String> {
     run_cli(&["version", "--short"]).or_else(|_| {
         let v = run_cli(&["version"])?;
         Ok(v.lines().next().unwrap_or("ok").to_string())
     })
+}
+
+/// Daemon is answering LocalAPI with a usable BackendState (not NoState).
+pub fn daemon_health() -> Result<String, String> {
+    let text = run_cli(&["status", "--json"]).map_err(|_| {
+        "无法连接组网服务。关闭官方客户端后若断连，请点「启动组网服务」——TailCN 用同一 Windows 服务名 Tailscale，可用内嵌内核拉起。".to_string()
+    })?;
+    let state = serde_json::from_str::<Value>(&text)
+        .ok()
+        .map(|v| str_field(&v, "BackendState"))
+        .unwrap_or_default();
+    if state.is_empty() || state == "NoState" {
+        return Err(
+            "组网服务未就绪（NoState）。官方客户端退出后可能停掉了服务；请点「启动组网服务」，无需再开官方窗口。".into(),
+        );
+    }
+    Ok(state)
 }
 
 pub fn version() -> Result<String, String> {
