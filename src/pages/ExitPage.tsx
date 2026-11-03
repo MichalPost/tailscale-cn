@@ -17,12 +17,14 @@ export function ExitPage({
   onSetExit,
   onLan,
   onSuggest,
+  onAdvertise,
 }: {
   status: StatusView | null;
   busy: boolean;
   onSetExit: (target: string | null) => void;
   onLan: (v: boolean) => void;
   onSuggest: () => void;
+  onAdvertise: (v: boolean) => void;
 }) {
   const current =
     status?.prefs.exitNodeIp || status?.prefs.exitNodeId || "";
@@ -33,7 +35,8 @@ export function ExitPage({
       <header>
         <h1 className="text-xl font-semibold tracking-tight">出口节点</h1>
         <p className="text-sm text-muted-foreground">
-          选择一台设备当出口，让本机上网流量从那里出去
+          选择组网内设备当上网出口；也可让本机提供出口。官方客户端里的 Locations /
+          Mullvad 属于商业附加能力，开源内核不含。
         </p>
       </header>
 
@@ -63,6 +66,15 @@ export function ExitPage({
             size="sm"
             variant="secondary"
             disabled={busy}
+            onClick={() => onSetExit("auto:any")}
+          >
+            自动选择 (auto:any)
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={busy}
             onClick={onSuggest}
           >
             智能推荐出口
@@ -80,13 +92,37 @@ export function ExitPage({
 
       <Card>
         <CardHeader className="pb-2">
+          <CardTitle className="text-sm">本机作为出口</CardTitle>
+          <CardDescription>
+            对应官方菜单「Run exit node…」。还需管理后台允许，并通常要开启 IP 转发。
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5">
+            <div>
+              <Label className="text-sm">分享为本机出口节点</Label>
+              <p className="text-[11px] text-muted-foreground">
+                开启后，网内其他设备可选用本机上网出口
+              </p>
+            </div>
+            <Switch
+              checked={!!status?.prefs.advertiseExitNode}
+              disabled={busy}
+              onCheckedChange={onAdvertise}
+            />
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="pb-2">
           <CardTitle className="text-sm">可选节点</CardTitle>
-          <CardDescription>网内已开放出口能力的设备</CardDescription>
+          <CardDescription>网内已开放出口能力的设备（托盘子菜单同步）</CardDescription>
         </CardHeader>
         <CardContent className="space-y-2">
           {candidates.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              暂时没有可用出口。请先在另一台设备上开启「广告为出口节点」，并在管理后台允许使用。
+              暂无可用出口（与官方「No exit node available」相同）。请先在另一台设备开启「广告为出口节点」，并在管理后台允许使用。
             </p>
           ) : (
             candidates.map((p) => (

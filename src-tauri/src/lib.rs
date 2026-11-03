@@ -3,12 +3,12 @@ mod api_ext;
 mod tailscale;
 
 use tauri::{
-    menu::{Menu, MenuItem, PredefinedMenuItem},
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager,
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
-use tailscale::{KernelInfo, ServeStatusView, StatusView};
+use tailscale::{DriveShareView, KernelInfo, ProfileView, ServeStatusView, StatusView};
 
 #[tauri::command]
 fn ts_probe() -> Result<String, String> {
@@ -314,6 +314,62 @@ async fn api_user_action(
     }
 }
 
+#[tauri::command]
+fn ts_list_profiles() -> Result<Vec<ProfileView>, String> {
+    tailscale::list_profiles()
+}
+
+#[tauri::command]
+fn ts_switch_profile(id: String) -> Result<String, String> {
+    tailscale::switch_profile(id)
+}
+
+#[tauri::command]
+fn ts_remove_profile(id: String) -> Result<String, String> {
+    tailscale::remove_profile(id)
+}
+
+#[tauri::command]
+fn ts_drive_list() -> Result<Vec<DriveShareView>, String> {
+    tailscale::drive_list()
+}
+
+#[tauri::command]
+fn ts_drive_share(name: String, path: String) -> Result<String, String> {
+    tailscale::drive_share(name, path)
+}
+
+#[tauri::command]
+fn ts_drive_unshare(name: String) -> Result<String, String> {
+    tailscale::drive_unshare(name)
+}
+
+#[tauri::command]
+fn ts_drive_rename(old_name: String, new_name: String) -> Result<String, String> {
+    tailscale::drive_rename(old_name, new_name)
+}
+
+#[tauri::command]
+fn ts_lock_status() -> Result<String, String> {
+    tailscale::lock_status()
+}
+
+#[tauri::command]
+fn ts_ip_addrs() -> Result<String, String> {
+    tailscale::ip_addrs()
+}
+
+#[tauri::command]
+fn ts_whois(target: String) -> Result<String, String> {
+    tailscale::whois(target)
+}
+
+#[tauri::command]
+fn ts_webclient_url() -> Result<String, String> {
+    let s = tailscale::get_status()?;
+    Ok(tailscale::open_webclient_hint(&s))
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
@@ -338,8 +394,9 @@ fn navigate(app: &AppHandle, page: &str) {
 }
 
 fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    let (state_label, host_label, running) = match tailscale::get_status() {
-        Ok(s) => {
+    let status_view = tailscale::get_status().ok();
+    let (state_label, host_label, running, prefs, peers) = match &status_view {
+        Some(s) => {
             let running = s.backend_state == "Running";
             let state = if running { "已连接" } else { "未连接" };
             let ip = s.self_ips.first().cloned().unwrap_or_else(|| "—".into());
@@ -348,12 +405,20 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             } else {
                 format!("本机：{} ({ip})", s.self_host)
             };
-            (format!("TailCN · {state}"), host, running)
+            (
+                format!("TailCN · {state}"),
+                host,
+                running,
+                Some(s.prefs.clone()),
+                s.peers.clone(),
+            )
         }
-        Err(_) => (
+        None => (
             "TailCN · 状态未知".into(),
             "组网服务未就绪".into(),
             false,
+            None,
+            Vec::new(),
         ),
     };
 
@@ -369,11 +434,176 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         None::<&str>,
     )?;
     let sep2 = PredefinedMenuItem::separator(app)?;
-    let devices = MenuItem::with_id(app, "nav_devices", "网络设备", true, None::<&str>)?;
-    let exit_nodes = MenuItem::with_id(app, "nav_exit", "出口节点", true, None::<&str>)?;
-    let prefs = MenuItem::with_id(app, "nav_prefs", "偏好设置", true, None::<&str>)?;
+
+    // —— 网络设备子菜单（在线节点快捷入口）——
+    let mut device_items: Vec<Box<dyn tauri::menu::IsMenuItem<tauri::Wry>>> = Vec::new();
+    let open_devices = MenuItem::with_id(app, "nav_devices", "打开设备页…", true, None::<&str>)?;
+    device_items.push(Box::new(open_devices));
+    let dsep = PredefinedMenuItem::separator(app)?;
+    device_items.push(Box::new(dsep));
+    let mut online: Vec<_> = peers.iter().filter(|p| p.online).collect();
+    online.sort_by(|a, b| a.hostname.to_lowercase().cmp(&b.hostname.to_lowercase()));
+    if online.is_empty() {
+        device_items.push(Box::new(MenuItem::with_id(
+            app,
+            "dev_none",
+            "暂无在线设备",
+            false,
+            None::<&str>,
+        )?));
+    } else {
+        for (i, p) in online.iter().take(12).enumerate() {
+            let label = if p.hostname.is_empty() {
+                p.dns_name.clone()
+            } else {
+                p.hostname.clone()
+            };
+            let tip = p.ips.first().cloned().unwrap_or_default();
+            let text = if tip.is_empty() {
+                label
+            } else {
+                format!("{label}  ({tip})")
+            };
+            device_items.push(Box::new(MenuItem::with_id(
+                app,
+                format!("dev_ping:{i}:{}", p.ips.first().cloned().unwrap_or_default()),
+                text,
+                !p.ips.is_empty(),
+                None::<&str>,
+            )?));
+        }
+    }
+    let device_refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
+        device_items.iter().map(|b| b.as_ref()).collect();
+    let devices_menu = Submenu::with_id_and_items(app, "menu_devices", "网络设备", true, &device_refs)?;
+
+    // —— 出口节点子菜单（对齐官方托盘结构；不含商业 Mullvad）——
+    let mut exit_items: Vec<Box<dyn tauri::menu::IsMenuItem<tauri::Wry>>> = Vec::new();
+    let clear_exit = MenuItem::with_id(app, "exit_clear", "不使用出口节点", true, None::<&str>)?;
+    exit_items.push(Box::new(clear_exit));
+    let auto_exit = MenuItem::with_id(app, "exit_auto", "自动选择出口 (auto:any)", true, None::<&str>)?;
+    exit_items.push(Box::new(auto_exit));
+    exit_items.push(Box::new(PredefinedMenuItem::separator(app)?));
+
+    let mut exit_peers: Vec<_> = peers.iter().filter(|p| p.exit_node_option).collect();
+    exit_peers.sort_by(|a, b| a.hostname.to_lowercase().cmp(&b.hostname.to_lowercase()));
+    if exit_peers.is_empty() {
+        exit_items.push(Box::new(MenuItem::with_id(
+            app,
+            "exit_none",
+            "暂无可用出口节点",
+            false,
+            None::<&str>,
+        )?));
+    } else {
+        for (i, p) in exit_peers.iter().take(15).enumerate() {
+            let ip = p.ips.first().cloned().unwrap_or_default();
+            let mark = if p.exit_node { "✓ " } else { "" };
+            let text = format!("{mark}{}", if p.hostname.is_empty() { &ip } else { &p.hostname });
+            exit_items.push(Box::new(MenuItem::with_id(
+                app,
+                format!("exit_set:{i}:{ip}"),
+                text,
+                p.online && !ip.is_empty(),
+                None::<&str>,
+            )?));
+        }
+    }
+    exit_items.push(Box::new(PredefinedMenuItem::separator(app)?));
+    let lan = prefs
+        .as_ref()
+        .map(|p| p.exit_node_allow_lan_access)
+        .unwrap_or(false);
+    exit_items.push(Box::new(CheckMenuItem::with_id(
+        app,
+        "exit_lan",
+        "允许局域网访问",
+        true,
+        lan,
+        None::<&str>,
+    )?));
+    let adv = prefs
+        .as_ref()
+        .map(|p| p.advertise_exit_node)
+        .unwrap_or(false);
+    exit_items.push(Box::new(CheckMenuItem::with_id(
+        app,
+        "exit_advertise",
+        "本机作为出口节点",
+        true,
+        adv,
+        None::<&str>,
+    )?));
+    exit_items.push(Box::new(MenuItem::with_id(
+        app,
+        "nav_exit",
+        "打开出口设置页…",
+        true,
+        None::<&str>,
+    )?));
+    let exit_refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
+        exit_items.iter().map(|b| b.as_ref()).collect();
+    let exit_menu = Submenu::with_id_and_items(app, "menu_exit", "出口节点", true, &exit_refs)?;
+
+    // —— 偏好子菜单 ——
+    let mut pref_items: Vec<Box<dyn tauri::menu::IsMenuItem<tauri::Wry>>> = Vec::new();
+    let p = prefs.as_ref();
+    pref_items.push(Box::new(CheckMenuItem::with_id(
+        app,
+        "pref_dns",
+        "使用组网 DNS",
+        true,
+        p.map(|x| x.corp_dns).unwrap_or(false),
+        None::<&str>,
+    )?));
+    pref_items.push(Box::new(CheckMenuItem::with_id(
+        app,
+        "pref_routes",
+        "接受子网路由",
+        true,
+        p.map(|x| x.route_all).unwrap_or(false),
+        None::<&str>,
+    )?));
+    pref_items.push(Box::new(CheckMenuItem::with_id(
+        app,
+        "pref_ssh",
+        "启用 SSH",
+        true,
+        p.map(|x| x.run_ssh).unwrap_or(false),
+        None::<&str>,
+    )?));
+    pref_items.push(Box::new(CheckMenuItem::with_id(
+        app,
+        "pref_shields",
+        "增强防护",
+        true,
+        p.map(|x| x.shields_up).unwrap_or(false),
+        None::<&str>,
+    )?));
+    pref_items.push(Box::new(CheckMenuItem::with_id(
+        app,
+        "pref_webclient",
+        "简易网页管理",
+        true,
+        p.map(|x| x.webclient).unwrap_or(false),
+        None::<&str>,
+    )?));
+    pref_items.push(Box::new(PredefinedMenuItem::separator(app)?));
+    pref_items.push(Box::new(MenuItem::with_id(
+        app,
+        "nav_prefs",
+        "更多偏好…",
+        true,
+        None::<&str>,
+    )?));
+    let pref_refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
+        pref_items.iter().map(|b| b.as_ref()).collect();
+    let prefs_menu = Submenu::with_id_and_items(app, "menu_prefs", "偏好设置", true, &pref_refs)?;
+
     let files = MenuItem::with_id(app, "nav_files", "文件传输", true, None::<&str>)?;
+    let drive = MenuItem::with_id(app, "nav_drive", "文件夹共享", true, None::<&str>)?;
     let serve = MenuItem::with_id(app, "nav_serve", "服务分享", true, None::<&str>)?;
+    let profiles = MenuItem::with_id(app, "nav_profiles", "切换账号", true, None::<&str>)?;
     let sep3 = PredefinedMenuItem::separator(app)?;
     let cloud = MenuItem::with_id(app, "nav_cloud", "云端管理", true, None::<&str>)?;
     let about = MenuItem::with_id(app, "nav_about", "关于", true, None::<&str>)?;
@@ -390,13 +620,15 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &show,
             &toggle,
             &sep2,
-            &devices,
-            &exit_nodes,
-            &prefs,
+            &devices_menu,
+            &exit_menu,
+            &prefs_menu,
             &files,
+            &drive,
             &serve,
-            &cloud,
+            &profiles,
             &sep3,
+            &cloud,
             &about,
             &admin,
             &sep4,
@@ -486,6 +718,17 @@ pub fn run() {
             ts_serve_reset,
             ts_kernel_info,
             ts_ensure_kernel,
+            ts_list_profiles,
+            ts_switch_profile,
+            ts_remove_profile,
+            ts_drive_list,
+            ts_drive_share,
+            ts_drive_unshare,
+            ts_drive_rename,
+            ts_lock_status,
+            ts_ip_addrs,
+            ts_whois,
+            ts_webclient_url,
             api_test,
             api_list_devices,
             api_delete_device,
@@ -537,33 +780,127 @@ pub fn run() {
                 .menu(&menu)
                 .tooltip("TailCN")
                 .show_menu_on_left_click(false)
-                .on_menu_event(|app, event| match event.id().as_ref() {
-                    "show" => show_main(app),
-                    "toggle" => {
-                        let want = tailscale::get_status()
-                            .map(|s| s.backend_state != "Running")
-                            .unwrap_or(true);
-                        let _ = tailscale::set_running(want);
-                        refresh_tray(app);
-                        let _ = app.emit("tray-refresh", ());
+                .on_menu_event(|app, event| {
+                    let id = event.id().as_ref();
+                    match id {
+                        "show" => show_main(app),
+                        "toggle" => {
+                            let want = tailscale::get_status()
+                                .map(|s| s.backend_state != "Running")
+                                .unwrap_or(true);
+                            let _ = tailscale::set_running(want);
+                            refresh_tray(app);
+                            let _ = app.emit("tray-refresh", ());
+                        }
+                        "nav_devices" => navigate(app, "devices"),
+                        "nav_exit" => navigate(app, "exit"),
+                        "nav_prefs" => navigate(app, "prefs"),
+                        "nav_files" => navigate(app, "files"),
+                        "nav_drive" => navigate(app, "drive"),
+                        "nav_serve" => navigate(app, "serve"),
+                        "nav_profiles" => navigate(app, "profiles"),
+                        "nav_cloud" => navigate(app, "cloud"),
+                        "nav_about" => navigate(app, "about"),
+                        "exit_clear" => {
+                            let _ = tailscale::set_exit_node(None);
+                            refresh_tray(app);
+                            let _ = app.emit("tray-refresh", ());
+                        }
+                        "exit_auto" => {
+                            let _ = tailscale::set_string_pref(
+                                "exit-node",
+                                "auto:any".into(),
+                            );
+                            refresh_tray(app);
+                            let _ = app.emit("tray-refresh", ());
+                        }
+                        "exit_lan" => {
+                            let cur = tailscale::get_status()
+                                .map(|s| s.prefs.exit_node_allow_lan_access)
+                                .unwrap_or(false);
+                            let _ = tailscale::set_pref(
+                                "exit-node-allow-lan-access",
+                                !cur,
+                            );
+                            refresh_tray(app);
+                            let _ = app.emit("tray-refresh", ());
+                        }
+                        "exit_advertise" => {
+                            let cur = tailscale::get_status()
+                                .map(|s| s.prefs.advertise_exit_node)
+                                .unwrap_or(false);
+                            let _ = tailscale::set_pref("advertise-exit-node", !cur);
+                            refresh_tray(app);
+                            let _ = app.emit("tray-refresh", ());
+                        }
+                        "pref_dns" => {
+                            let cur = tailscale::get_status()
+                                .map(|s| s.prefs.corp_dns)
+                                .unwrap_or(true);
+                            let _ = tailscale::set_pref("accept-dns", !cur);
+                            refresh_tray(app);
+                            let _ = app.emit("tray-refresh", ());
+                        }
+                        "pref_routes" => {
+                            let cur = tailscale::get_status()
+                                .map(|s| s.prefs.route_all)
+                                .unwrap_or(false);
+                            let _ = tailscale::set_pref("accept-routes", !cur);
+                            refresh_tray(app);
+                            let _ = app.emit("tray-refresh", ());
+                        }
+                        "pref_ssh" => {
+                            let cur = tailscale::get_status()
+                                .map(|s| s.prefs.run_ssh)
+                                .unwrap_or(false);
+                            let _ = tailscale::set_pref("ssh", !cur);
+                            refresh_tray(app);
+                            let _ = app.emit("tray-refresh", ());
+                        }
+                        "pref_shields" => {
+                            let cur = tailscale::get_status()
+                                .map(|s| s.prefs.shields_up)
+                                .unwrap_or(false);
+                            let _ = tailscale::set_pref("shields-up", !cur);
+                            refresh_tray(app);
+                            let _ = app.emit("tray-refresh", ());
+                        }
+                        "pref_webclient" => {
+                            let cur = tailscale::get_status()
+                                .map(|s| s.prefs.webclient)
+                                .unwrap_or(false);
+                            let _ = tailscale::set_pref("webclient", !cur);
+                            refresh_tray(app);
+                            let _ = app.emit("tray-refresh", ());
+                        }
+                        "admin" => {
+                            let url = tailscale::get_status()
+                                .map(|s| s.admin_url)
+                                .unwrap_or_else(|_| {
+                                    "https://login.tailscale.com/admin/machines".into()
+                                });
+                            let _ = tauri_plugin_opener::open_url(url, None::<&str>);
+                        }
+                        "quit" => app.exit(0),
+                        other if other.starts_with("exit_set:") => {
+                            if let Some(ip) = other.rsplit(':').next() {
+                                if !ip.is_empty() {
+                                    let _ = tailscale::set_exit_node(Some(ip.to_string()));
+                                    refresh_tray(app);
+                                    let _ = app.emit("tray-refresh", ());
+                                }
+                            }
+                        }
+                        other if other.starts_with("dev_ping:") => {
+                            if let Some(ip) = other.rsplit(':').next() {
+                                if !ip.is_empty() {
+                                    let _ = tailscale::ping_peer(ip);
+                                    navigate(app, "devices");
+                                }
+                            }
+                        }
+                        _ => {}
                     }
-                    "nav_devices" => navigate(app, "devices"),
-                    "nav_exit" => navigate(app, "exit"),
-                    "nav_prefs" => navigate(app, "prefs"),
-                    "nav_files" => navigate(app, "files"),
-                    "nav_serve" => navigate(app, "serve"),
-                    "nav_cloud" => navigate(app, "cloud"),
-                    "nav_about" => navigate(app, "about"),
-                    "admin" => {
-                        let url = tailscale::get_status()
-                            .map(|s| s.admin_url)
-                            .unwrap_or_else(|_| {
-                                "https://login.tailscale.com/admin/machines".into()
-                            });
-                        let _ = tauri_plugin_opener::open_url(url, None::<&str>);
-                    }
-                    "quit" => app.exit(0),
-                    _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click {

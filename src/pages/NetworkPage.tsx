@@ -64,6 +64,13 @@ export function NetworkPage({
             disabled={busy}
             onChange={(v) => onPref("shields-up", v)}
           />
+          <Row
+            label="应用连接器"
+            desc="为本机宣告 app connector（域名分流）"
+            checked={!!prefs?.advertiseConnector}
+            disabled={busy}
+            onChange={(v) => onPref("advertise-connector", v)}
+          />
         </CardContent>
       </Card>
 

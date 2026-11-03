@@ -93,6 +93,20 @@ export interface KernelInfo {
   detail: string;
 }
 
+export interface ProfileView {
+  id: string;
+  nickname: string;
+  tailnet: string;
+  account: string;
+  selected: boolean;
+}
+
+export interface DriveShareView {
+  name: string;
+  path: string;
+  asUser: string;
+}
+
 export function pathKindLabel(kind?: string) {
   switch (kind) {
     case "self":
@@ -170,4 +184,17 @@ export const tsApi = {
   serveReset: (funnel: boolean) => invoke<string>("ts_serve_reset", { funnel }),
   kernelInfo: () => invoke<KernelInfo>("ts_kernel_info"),
   ensureKernel: () => invoke<string>("ts_ensure_kernel"),
+  listProfiles: () => invoke<ProfileView[]>("ts_list_profiles"),
+  switchProfile: (id: string) => invoke<string>("ts_switch_profile", { id }),
+  removeProfile: (id: string) => invoke<string>("ts_remove_profile", { id }),
+  driveList: () => invoke<DriveShareView[]>("ts_drive_list"),
+  driveShare: (name: string, path: string) =>
+    invoke<string>("ts_drive_share", { name, path }),
+  driveUnshare: (name: string) => invoke<string>("ts_drive_unshare", { name }),
+  driveRename: (oldName: string, newName: string) =>
+    invoke<string>("ts_drive_rename", { oldName, newName }),
+  lockStatus: () => invoke<string>("ts_lock_status"),
+  ipAddrs: () => invoke<string>("ts_ip_addrs"),
+  whois: (target: string) => invoke<string>("ts_whois", { target }),
+  webclientUrl: () => invoke<string>("ts_webclient_url"),
 };

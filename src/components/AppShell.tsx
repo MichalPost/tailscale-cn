@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import {
   CircleUserRound,
   Cloud,
+  FolderKanban,
   FolderOpen,
   Globe2,
   Info,
@@ -11,6 +12,7 @@ import {
   Server,
   Settings2,
   Shield,
+  UsersRound,
 } from "lucide-react";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { cn } from "@/lib/utils";
@@ -22,8 +24,10 @@ export type PageId =
   | "network"
   | "prefs"
   | "files"
+  | "drive"
   | "serve"
   | "tools"
+  | "profiles"
   | "cloud"
   | "account"
   | "about";
@@ -35,8 +39,10 @@ const NAV: Array<{ id: PageId; label: string; icon: typeof Network }> = [
   { id: "network", label: "网络", icon: Route },
   { id: "prefs", label: "偏好", icon: Settings2 },
   { id: "files", label: "文件传输", icon: FolderOpen },
+  { id: "drive", label: "文件夹共享", icon: FolderKanban },
   { id: "serve", label: "服务分享", icon: Server },
   { id: "tools", label: "诊断与中继", icon: RadioTower },
+  { id: "profiles", label: "账号切换", icon: UsersRound },
   { id: "cloud", label: "云端管理", icon: Cloud },
   { id: "account", label: "账号", icon: CircleUserRound },
   { id: "about", label: "关于", icon: Info },

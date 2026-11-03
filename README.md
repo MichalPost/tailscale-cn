@@ -40,13 +40,16 @@ bun run tauri build
 - 系统托盘、单实例、开机自启、窗口位置记忆
 - 桌面通知、全局快捷键（Ctrl+Shift+T）、文件对话框
 - 本地设置存储、检查更新（需签名后生效）
-- 内嵌开源组网服务；总览 / 设备 / 出口 / 网络 / 偏好
-- 登录登出、文件传输、服务分享、诊断与中继
+- 内嵌开源组网服务；托盘可操控：网络设备、出口节点（含本机出口 / 局域网访问 / auto:any）、偏好
+- 桌面页：总览 / 设备 / 出口 / 网络 / 偏好 / 文件传输 / 文件夹共享 (Taildrive) / 服务分享 / 诊断 / 账号切换
+- 登录登出、诊断（网络体检、本机 IP、Whois、Tailnet Lock、网页管理）
 - 浅色 / 深色主题；页面懒加载、过渡导航与乐观连接开关
 - 云端管理（[Tailscale API](https://tailscale.com/api)）：支持 API 访问令牌或 [OAuth / 信任凭证](https://tailscale.com/docs/features/oauth-clients)；设备/DNS/Split DNS/ACL 校验预览/用户角色与审批/邀请/密钥/组网设置/Webhooks/日志/Services/联系人/姿态集成/OAuth Apps；「全部 API」控制台覆盖 OpenAPI 全路径
 
 ## 说明
 
 - 官方 Windows **界面**闭源；组网服务本身开源，本安装包直接集成。
+- 官方托盘里的 **Locations / Mullvad VPN** 是商业附加能力，开源内核不含，故本客户端也不提供。
+- 截图里「No exit node available」表示网内还没有已开放出口的设备；在「出口节点」页对本机开启「分享为本机出口」并在管理后台允许后即可出现。
 - 若本机已装官方客户端，会复用已有服务，不会重复安装。
 - 首次安装需管理员权限以注册系统服务。

@@ -696,3 +696,145 @@ pub fn serve_reset(funnel: bool) -> Result<String, String> {
         run_cli(&["serve", "reset"])
     }
 }
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileView {
+    pub id: String,
+    pub nickname: String,
+    pub tailnet: String,
+    pub account: String,
+    pub selected: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct DriveShareView {
+    pub name: String,
+    pub path: String,
+    pub as_user: String,
+}
+
+pub fn list_profiles() -> Result<Vec<ProfileView>, String> {
+    let text = run_cli(&["switch", "--list", "--json"])?;
+    let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let arr = v
+        .as_array()
+        .ok_or_else(|| "账号列表格式不正确".to_string())?;
+    Ok(arr
+        .iter()
+        .map(|p| ProfileView {
+            id: str_field(p, "id"),
+            nickname: str_field(p, "nickname"),
+            tailnet: str_field(p, "tailnet"),
+            account: str_field(p, "account"),
+            selected: bool_field(p, "selected"),
+        })
+        .collect())
+}
+
+pub fn switch_profile(id: String) -> Result<String, String> {
+    let id = id.trim();
+    if id.is_empty() {
+        return Err("请指定账号".into());
+    }
+    run_cli(&["switch", id])
+}
+
+pub fn remove_profile(id: String) -> Result<String, String> {
+    let id = id.trim();
+    if id.is_empty() {
+        return Err("请指定账号".into());
+    }
+    run_cli(&["switch", "remove", id])
+}
+
+pub fn drive_list() -> Result<Vec<DriveShareView>, String> {
+    let text = run_cli(&["drive", "list"]).unwrap_or_default();
+    let mut out = Vec::new();
+    for line in text.lines().skip(2) {
+        let line = line.trim_end();
+        if line.is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() < 2 {
+            continue;
+        }
+        // name path [as...] — path may contain spaces rarely; use simple split
+        let name = parts[0].to_string();
+        let as_user = if parts.len() >= 3 {
+            parts[parts.len() - 1].to_string()
+        } else {
+            String::new()
+        };
+        let path = if parts.len() >= 3 {
+            parts[1..parts.len() - 1].join(" ")
+        } else {
+            parts[1].to_string()
+        };
+        out.push(DriveShareView {
+            name,
+            path,
+            as_user,
+        });
+    }
+    Ok(out)
+}
+
+pub fn drive_share(name: String, path: String) -> Result<String, String> {
+    let name = name.trim();
+    let path = path.trim();
+    if name.is_empty() || path.is_empty() {
+        return Err("请填写共享名和本地路径".into());
+    }
+    run_cli(&["drive", "share", name, path])
+}
+
+pub fn drive_unshare(name: String) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("请填写共享名".into());
+    }
+    run_cli(&["drive", "unshare", name])
+}
+
+pub fn drive_rename(old_name: String, new_name: String) -> Result<String, String> {
+    let old = old_name.trim();
+    let new = new_name.trim();
+    if old.is_empty() || new.is_empty() {
+        return Err("请填写新旧共享名".into());
+    }
+    run_cli(&["drive", "rename", old, new])
+}
+
+pub fn lock_status() -> Result<String, String> {
+    run_cli(&["lock", "status"]).or_else(|_| Ok("本机未启用 Tailnet Lock，或当前版本无 lock 子命令。".into()))
+}
+
+pub fn ip_addrs() -> Result<String, String> {
+    let v4 = run_cli(&["ip", "-4"]).unwrap_or_default();
+    let v6 = run_cli(&["ip", "-6"]).unwrap_or_default();
+    Ok(format!("IPv4: {}\nIPv6: {}", v4.trim(), v6.trim()))
+}
+
+pub fn whois(target: String) -> Result<String, String> {
+    let t = target.trim();
+    if t.is_empty() {
+        return Err("请填写设备名或 IP".into());
+    }
+    run_cli(&["whois", t])
+}
+
+pub fn open_webclient_hint(status: &StatusView) -> String {
+    let dns = if status.self_dns.is_empty() {
+        status.self_host.clone()
+    } else {
+        status.self_dns.trim_end_matches('.').to_string()
+    };
+    if dns.is_empty() {
+        "http://100.x.y.z:5252".into()
+    } else {
+        format!("http://{dns}:5252")
+    }
+}

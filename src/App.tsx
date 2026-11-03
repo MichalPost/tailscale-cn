@@ -34,11 +34,17 @@ const PrefsPage = lazy(() =>
 const FilesPage = lazy(() =>
   import("@/pages/FilesPage").then((m) => ({ default: m.FilesPage })),
 );
+const DrivePage = lazy(() =>
+  import("@/pages/DrivePage").then((m) => ({ default: m.DrivePage })),
+);
 const ServePage = lazy(() =>
   import("@/pages/ServePage").then((m) => ({ default: m.ServePage })),
 );
 const ToolsPage = lazy(() =>
   import("@/pages/ToolsPage").then((m) => ({ default: m.ToolsPage })),
+);
+const ProfilesPage = lazy(() =>
+  import("@/pages/ProfilesPage").then((m) => ({ default: m.ProfilesPage })),
 );
 const CloudPage = lazy(() =>
   import("@/pages/CloudPage").then((m) => ({ default: m.CloudPage })),
@@ -57,8 +63,10 @@ const PAGE_IDS: PageId[] = [
   "network",
   "prefs",
   "files",
+  "drive",
   "serve",
   "tools",
+  "profiles",
   "cloud",
   "account",
   "about",
@@ -222,6 +230,12 @@ export default function App() {
                   return out;
                 })
               }
+              onAdvertise={(v) =>
+                void wrap(
+                  () => tsApi.setPref("advertise-exit-node", v),
+                  v ? "已开启本机出口" : "已关闭本机出口",
+                )
+              }
             />
           ) : null}
           {page === "network" ? (
@@ -261,6 +275,7 @@ export default function App() {
               onListTargets={() => tsApi.fileTargets()}
             />
           ) : null}
+          {page === "drive" ? <DrivePage busy={busy} /> : null}
           {page === "serve" ? (
             <ServePage
               busy={busy}
@@ -298,6 +313,12 @@ export default function App() {
                   setBusy(false);
                 }
               }}
+            />
+          ) : null}
+          {page === "profiles" ? (
+            <ProfilesPage
+              busy={busy}
+              onAfterSwitch={() => void refresh()}
             />
           ) : null}
           {page === "cloud" ? <CloudPage /> : null}
