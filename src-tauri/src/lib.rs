@@ -1,4 +1,5 @@
 mod api;
+mod api_ext;
 mod tailscale;
 
 use tauri::{
@@ -253,6 +254,66 @@ async fn api_patch_settings(
     api::patch_settings(auth, patch).await
 }
 
+#[tauri::command]
+async fn api_raw_call(
+    auth: api::ApiAuth,
+    call: api_ext::RawCall,
+) -> Result<api_ext::RawCallResult, String> {
+    api_ext::raw_call(auth, call).await
+}
+
+#[tauri::command]
+fn api_catalog() -> Vec<serde_json::Value> {
+    api_ext::api_catalog()
+}
+
+#[tauri::command]
+async fn api_validate_acl(auth: api::ApiAuth, acl: String) -> Result<String, String> {
+    api_ext::validate_acl(auth, acl).await
+}
+
+#[tauri::command]
+async fn api_preview_acl(
+    auth: api::ApiAuth,
+    preview_type: String,
+    preview_for: String,
+) -> Result<String, String> {
+    api_ext::preview_acl(auth, preview_type, preview_for).await
+}
+
+#[tauri::command]
+async fn api_set_device_ip(
+    auth: api::ApiAuth,
+    device_id: String,
+    ipv4: String,
+) -> Result<(), String> {
+    api_ext::set_device_ip(auth, device_id, ipv4).await
+}
+
+#[tauri::command]
+async fn api_set_user_role(
+    auth: api::ApiAuth,
+    user_id: String,
+    role: String,
+) -> Result<(), String> {
+    api_ext::set_user_role(auth, user_id, role).await
+}
+
+#[tauri::command]
+async fn api_user_action(
+    auth: api::ApiAuth,
+    user_id: String,
+    action: String,
+) -> Result<(), String> {
+    match action.as_str() {
+        "approve" => api_ext::approve_user(auth, user_id).await,
+        "suspend" => api_ext::suspend_user(auth, user_id).await,
+        "restore" => api_ext::restore_user(auth, user_id).await,
+        "delete" => api_ext::delete_user(auth, user_id).await,
+        _ => Err(format!("未知用户操作：{action}")),
+    }
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
@@ -446,6 +507,13 @@ pub fn run() {
             api_delete_key,
             api_get_settings,
             api_patch_settings,
+            api_raw_call,
+            api_catalog,
+            api_validate_acl,
+            api_preview_acl,
+            api_set_device_ip,
+            api_set_user_role,
+            api_user_action,
         ])
         .setup(|app| {
             if let Ok(resource) = app.path().resource_dir() {

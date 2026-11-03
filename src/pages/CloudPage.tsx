@@ -31,6 +31,14 @@ import {
   type TailnetSettingsView,
 } from "@/lib/cloudApi";
 import { cn } from "@/lib/utils";
+import {
+  AdvancedApiPanel,
+  ContactsPostureOauthPanel,
+  InvitesPanel,
+  LoggingPanel,
+  ServicesPanel,
+  WebhooksPanel,
+} from "@/pages/cloud/ExtraPanels";
 
 export function CloudPage() {
   const [creds, setCreds] = useState<CloudCreds>(emptyCreds());
@@ -59,6 +67,9 @@ export function CloudPage() {
   const [keyTags, setKeyTags] = useState("");
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const [deviceQ, setDeviceQ] = useState("");
+  const [splitDnsDraft, setSplitDnsDraft] = useState("{\n}\n");
+  const [previewFor, setPreviewFor] = useState("");
+  const [previewOut, setPreviewOut] = useState("");
 
   useEffect(() => {
     void getCloudCreds().then((c) => {
@@ -411,8 +422,14 @@ export function CloudPage() {
             <TabsTrigger value="dns">DNS</TabsTrigger>
             <TabsTrigger value="acl">访问策略</TabsTrigger>
             <TabsTrigger value="users">用户</TabsTrigger>
+            <TabsTrigger value="invites">邀请</TabsTrigger>
             <TabsTrigger value="keys">密钥</TabsTrigger>
             <TabsTrigger value="settings">组网设置</TabsTrigger>
+            <TabsTrigger value="webhooks">Webhooks</TabsTrigger>
+            <TabsTrigger value="logging">日志</TabsTrigger>
+            <TabsTrigger value="services">服务</TabsTrigger>
+            <TabsTrigger value="more">联系人/姿态</TabsTrigger>
+            <TabsTrigger value="advanced">全部 API</TabsTrigger>
           </TabsList>
 
           <TabsContent value="devices" className="space-y-3">
@@ -465,6 +482,12 @@ export function CloudPage() {
                         await cloudApi.setDeviceRoutes(creds, d.nodeId || d.id, routes);
                         await refreshAll();
                       }, "已更新启用路由")
+                    }
+                    onSetIp={(ipv4) =>
+                      void wrap(async () => {
+                        await cloudApi.setDeviceIp(creds, d.nodeId || d.id, ipv4);
+                        await refreshAll();
+                      }, "已设置 IPv4")
                     }
                     onDelete={() =>
                       void wrap(async () => {
@@ -553,6 +576,49 @@ export function CloudPage() {
                     保存搜索域
                   </Button>
                 </div>
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Label>Split DNS（JSON：域名 → nameserver 数组）</Label>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() =>
+                        void wrap(async () => {
+                          const raw = await cloudApi.getSplitDns(creds);
+                          try {
+                            setSplitDnsDraft(JSON.stringify(JSON.parse(raw), null, 2));
+                          } catch {
+                            setSplitDnsDraft(raw);
+                          }
+                        })
+                      }
+                    >
+                      加载
+                    </Button>
+                  </div>
+                  <textarea
+                    className="min-h-28 w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs"
+                    value={splitDnsDraft}
+                    onChange={(e) => setSplitDnsDraft(e.target.value)}
+                    spellCheck={false}
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() =>
+                      void wrap(async () => {
+                        const obj = JSON.parse(splitDnsDraft) as Record<string, string[]>;
+                        const raw = await cloudApi.putSplitDns(creds, obj);
+                        setSplitDnsDraft(JSON.stringify(JSON.parse(raw), null, 2));
+                      }, "已保存 Split DNS")
+                    }
+                  >
+                    保存 Split DNS
+                  </Button>
+                </div>
               </CardContent>
             </Card>
           </TabsContent>
@@ -562,7 +628,7 @@ export function CloudPage() {
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm">访问策略（ACL / 策略文件）</CardTitle>
                 <CardDescription>
-                  HuJSON 格式。保存失败时请检查语法与测试用例；带 ETag 避免互相覆盖。
+                  HuJSON 格式。支持校验与预览；带 ETag 避免互相覆盖。
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
@@ -602,10 +668,56 @@ export function CloudPage() {
                   >
                     重新加载
                   </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() =>
+                      void wrap(async () => {
+                        const out = await cloudApi.validateAcl(creds, acl);
+                        setPreviewOut(out);
+                        toast.message("校验完成，见下方输出");
+                      })
+                    }
+                  >
+                    校验
+                  </Button>
                   {etag ? (
                     <span className="text-[11px] text-muted-foreground">ETag {etag}</span>
                   ) : null}
                 </div>
+                <div className="flex flex-wrap gap-2">
+                  <Input
+                    className="max-w-sm"
+                    placeholder="预览对象：user@… 或 tag:…"
+                    value={previewFor}
+                    onChange={(e) => setPreviewFor(e.target.value)}
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={busy || !previewFor.trim()}
+                    onClick={() =>
+                      void wrap(async () => {
+                        const out = await cloudApi.previewAcl(
+                          creds,
+                          previewFor.includes("tag:") ? "tag" : "user",
+                          previewFor.trim(),
+                        );
+                        setPreviewOut(out);
+                      })
+                    }
+                  >
+                    预览权限
+                  </Button>
+                </div>
+                {previewOut ? (
+                  <pre className="max-h-48 overflow-auto rounded-md border bg-muted/30 p-3 text-[11px] whitespace-pre-wrap break-all">
+                    {previewOut}
+                  </pre>
+                ) : null}
               </CardContent>
             </Card>
           </TabsContent>
@@ -621,16 +733,101 @@ export function CloudPage() {
                       <div className="font-medium">{u.displayName || u.loginName}</div>
                       <div className="text-xs text-muted-foreground">{u.loginName}</div>
                     </div>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Badge variant="outline">{u.role || "—"}</Badge>
                       <Badge variant={u.status === "active" ? "default" : "secondary"}>
                         {u.status || "—"}
                       </Badge>
+                      <select
+                        className="h-8 rounded-md border border-input bg-transparent px-2 text-xs"
+                        defaultValue={u.role || "member"}
+                        disabled={busy}
+                        onChange={(e) =>
+                          void wrap(async () => {
+                            await cloudApi.setUserRole(creds, u.id, e.target.value);
+                            setUsers(await cloudApi.listUsers(creds));
+                          }, "已更新角色")
+                        }
+                      >
+                        {[
+                          "owner",
+                          "admin",
+                          "it-admin",
+                          "network-admin",
+                          "billing-admin",
+                          "auditor",
+                          "member",
+                        ].map((r) => (
+                          <option key={r} value={r}>
+                            {r}
+                          </option>
+                        ))}
+                      </select>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() =>
+                          void wrap(async () => {
+                            await cloudApi.userAction(creds, u.id, "approve");
+                            setUsers(await cloudApi.listUsers(creds));
+                          }, "已批准")
+                        }
+                      >
+                        批准
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() =>
+                          void wrap(async () => {
+                            await cloudApi.userAction(creds, u.id, "suspend");
+                            setUsers(await cloudApi.listUsers(creds));
+                          }, "已挂起")
+                        }
+                      >
+                        挂起
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() =>
+                          void wrap(async () => {
+                            await cloudApi.userAction(creds, u.id, "restore");
+                            setUsers(await cloudApi.listUsers(creds));
+                          }, "已恢复")
+                        }
+                      >
+                        恢复
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="destructive"
+                        disabled={busy}
+                        onClick={() =>
+                          void wrap(async () => {
+                            await cloudApi.userAction(creds, u.id, "delete");
+                            setUsers(await cloudApi.listUsers(creds));
+                          }, "已删除用户")
+                        }
+                      >
+                        删除
+                      </Button>
                     </div>
                   </CardContent>
                 </Card>
               ))
             )}
+          </TabsContent>
+
+          <TabsContent value="invites">
+            <InvitesPanel creds={creds} busy={busy} wrap={wrap} />
           </TabsContent>
 
           <TabsContent value="keys" className="space-y-3">
@@ -831,6 +1028,22 @@ export function CloudPage() {
               </CardContent>
             </Card>
           </TabsContent>
+
+          <TabsContent value="webhooks">
+            <WebhooksPanel creds={creds} busy={busy} wrap={wrap} />
+          </TabsContent>
+          <TabsContent value="logging">
+            <LoggingPanel creds={creds} busy={busy} wrap={wrap} />
+          </TabsContent>
+          <TabsContent value="services">
+            <ServicesPanel creds={creds} busy={busy} wrap={wrap} />
+          </TabsContent>
+          <TabsContent value="more">
+            <ContactsPostureOauthPanel creds={creds} busy={busy} wrap={wrap} />
+          </TabsContent>
+          <TabsContent value="advanced">
+            <AdvancedApiPanel creds={creds} busy={busy} wrap={wrap} />
+          </TabsContent>
         </Tabs>
       )}
     </div>
@@ -865,6 +1078,7 @@ function DeviceCard({
   onRename,
   onTags,
   onEnableRoutes,
+  onSetIp,
   onDelete,
 }: {
   device: ApiDevice;
@@ -875,6 +1089,7 @@ function DeviceCard({
   onRename: (name: string) => void;
   onTags: (tags: string[]) => void;
   onEnableRoutes: (routes: string[]) => void;
+  onSetIp: (ipv4: string) => void;
   onDelete: () => void;
 }) {
   const [name, setName] = useState(device.hostname || "");
@@ -883,6 +1098,9 @@ function DeviceCard({
     (device.enabledRoutes.length ? device.enabledRoutes : device.advertisedRoutes).join(
       ", ",
     ),
+  );
+  const [ipv4, setIpv4] = useState(
+    device.addresses.find((a) => a.includes(".")) || "",
   );
 
   useEffect(() => {
@@ -893,6 +1111,7 @@ function DeviceCard({
         ", ",
       ),
     );
+    setIpv4(device.addresses.find((a) => a.includes(".")) || "");
   }, [device]);
 
   return (
@@ -953,7 +1172,7 @@ function DeviceCard({
           </div>
         </div>
 
-        <div className="grid gap-2 @md/cloud:grid-cols-3">
+        <div className="grid gap-2 @md/cloud:grid-cols-2 @3xl/cloud:grid-cols-4">
           <div className="flex gap-1">
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="设备名" />
             <Button
@@ -1010,6 +1229,22 @@ function DeviceCard({
               }
             >
               路由
+            </Button>
+          </div>
+          <div className="flex gap-1">
+            <Input
+              value={ipv4}
+              onChange={(e) => setIpv4(e.target.value)}
+              placeholder="100.x.y.z"
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => onSetIp(ipv4.trim())}
+            >
+              IP
             </Button>
           </div>
         </div>

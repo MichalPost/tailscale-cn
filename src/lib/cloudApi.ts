@@ -164,8 +164,46 @@ function args(creds: CloudCreds) {
   };
 }
 
+export interface RawCall {
+  method: string;
+  path: string;
+  body?: string | null;
+  contentType?: string | null;
+  accept?: string | null;
+  ifMatch?: string | null;
+}
+
+export interface RawCallResult {
+  status: number;
+  body: string;
+  etag?: string | null;
+}
+
+export interface ApiCatalogItem {
+  group: string;
+  method: string;
+  path: string;
+}
+
+function pathWithTailnet(creds: CloudCreds, path: string) {
+  return path.replaceAll("{tailnet}", creds.tailnet || "-");
+}
+
 export const cloudApi = {
   test: (creds: CloudCreds) => invoke<string>("api_test", args(creds)),
+  catalog: () => invoke<ApiCatalogItem[]>("api_catalog"),
+  call: (creds: CloudCreds, call: RawCall) =>
+    invoke<RawCallResult>("api_raw_call", {
+      ...args(creds),
+      call: {
+        method: call.method,
+        path: pathWithTailnet(creds, call.path),
+        body: call.body ?? null,
+        contentType: call.contentType ?? null,
+        accept: call.accept ?? null,
+        ifMatch: call.ifMatch ?? null,
+      },
+    }),
   listDevices: (creds: CloudCreds) =>
     invoke<ApiDevice[]>("api_list_devices", args(creds)),
   deleteDevice: (creds: CloudCreds, deviceId: string) =>
@@ -190,6 +228,8 @@ export const cloudApi = {
     }),
   setDeviceRoutes: (creds: CloudCreds, deviceId: string, routes: string[]) =>
     invoke<unknown>("api_set_device_routes", { ...args(creds), deviceId, routes }),
+  setDeviceIp: (creds: CloudCreds, deviceId: string, ipv4: string) =>
+    invoke<void>("api_set_device_ip", { ...args(creds), deviceId, ipv4 }),
   getDns: (creds: CloudCreds) => invoke<DnsView>("api_get_dns", args(creds)),
   setDnsNameservers: (creds: CloudCreds, nameservers: string[]) =>
     invoke<DnsView>("api_set_dns_nameservers", { ...args(creds), nameservers }),
@@ -197,6 +237,21 @@ export const cloudApi = {
     invoke<DnsView>("api_set_magic_dns", { ...args(creds), magicDns }),
   setDnsSearchPaths: (creds: CloudCreds, searchPaths: string[]) =>
     invoke<DnsView>("api_set_dns_search_paths", { ...args(creds), searchPaths }),
+  getSplitDns: async (creds: CloudCreds) => {
+    const r = await cloudApi.call(creds, {
+      method: "GET",
+      path: "/tailnet/{tailnet}/dns/split-dns",
+    });
+    return r.body;
+  },
+  putSplitDns: async (creds: CloudCreds, splitDns: Record<string, string[]>) => {
+    const r = await cloudApi.call(creds, {
+      method: "PUT",
+      path: "/tailnet/{tailnet}/dns/split-dns",
+      body: JSON.stringify(splitDns),
+    });
+    return r.body;
+  },
   getAcl: (creds: CloudCreds) =>
     invoke<[string, string | null]>("api_get_acl", args(creds)),
   setAcl: (creds: CloudCreds, acl: string, etag?: string | null) =>
@@ -205,8 +260,23 @@ export const cloudApi = {
       acl,
       etag: etag ?? null,
     }),
+  validateAcl: (creds: CloudCreds, acl: string) =>
+    invoke<string>("api_validate_acl", { ...args(creds), acl }),
+  previewAcl: (creds: CloudCreds, previewType: string, previewFor: string) =>
+    invoke<string>("api_preview_acl", {
+      ...args(creds),
+      previewType,
+      previewFor,
+    }),
   listUsers: (creds: CloudCreds) =>
     invoke<ApiUser[]>("api_list_users", args(creds)),
+  setUserRole: (creds: CloudCreds, userId: string, role: string) =>
+    invoke<void>("api_set_user_role", { ...args(creds), userId, role }),
+  userAction: (
+    creds: CloudCreds,
+    userId: string,
+    action: "approve" | "suspend" | "restore" | "delete",
+  ) => invoke<void>("api_user_action", { ...args(creds), userId, action }),
   listKeys: (creds: CloudCreds) =>
     invoke<ApiKeyInfo[]>("api_list_keys", args(creds)),
   createAuthKey: (creds: CloudCreds, req: CreateAuthKeyRequest) =>
