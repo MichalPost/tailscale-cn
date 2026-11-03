@@ -26,6 +26,7 @@ src-tauri/resources/kernel/VERSION.txt
 .env
 .env.*
 !.env.example
+.secrets/
 
 # Editor directories and files
 .vscode/*

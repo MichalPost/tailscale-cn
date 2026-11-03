@@ -28,6 +28,7 @@
   },
   "plugins": {
     "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVCRkY0Njk1QjkyNjg1NEMKUldSTWhTYTVsVWIvNjZkSTZlMi9taDNjSjhMTTFQWGpGQlMweXBqMC9GaXV0UXFqMFh6Z2lpVUMK",
       "endpoints": [
         "https://github.com/MichalPost/tailscale-cn/releases/latest/download/latest.json"
       ],
@@ -37,7 +38,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "createUpdaterArtifacts": true,
+    "createUpdaterArtifacts": false,
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
