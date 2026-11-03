@@ -30,7 +30,7 @@
 | 能力清单 | `src-tauri/capabilities/default.json` | 权限面；扩能力须同步改这里 |
 | Windows 安装钩子 | `src-tauri/windows/hooks.nsh` | 服务注册等（需管理员） |
 | 内嵌内核占位 | `src-tauri/resources/kernel/` | `tailscale.exe` / `tailscaled.exe` / `wintun.dll` / `VERSION.txt`（构建前准备） |
-| 内核准备脚本 | `scripts/prepare-windows-kernel.sh` | Windows + Go 环境编译开源内核进 resources |
+| 内核准备脚本 | `scripts/prepare-windows-kernel.sh` | 按版本复用/下载 `oss-kernel-v*`；仅版本变更才 Go 编译 |
 | CI | `.github/workflows/windows-build.yml` | 版本 / Draft Release / 打 NSIS·MSI / 发布 |
 
 **技术栈（事实）**：Tauri 2 + Rust；React 19 + Vite + TypeScript；Tailwind CSS 4 + shadcn/ui；Bun。主要目标平台：**Windows**（内嵌内核与 NSIS）；Linux/macOS 上可做前端与部分 Rust 开发，完整桌面验证以 Windows 为准。
