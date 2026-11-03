@@ -53,7 +53,7 @@ export function KernelBanner({
             {down
               ? error ||
                 kernel?.detail ||
-                "Windows 服务名 Tailscale。关掉官方客户端后常见停服——点「启动」用内嵌内核拉起；「停止」会关掉整套守护进程（不同于仅断开连接）。"
+                "Windows 服务名 Tailscale。若你已「以管理员运行」仍失败，新版本会直接注册服务而不再二次弹 UAC。也可在 services.msc 里手动启动 Tailscale。"
               : kernel?.detail ||
                 "守护进程在跑。点「停止」可关闭 Windows 服务；仅想下线请用总览里的「连接」开关。"}
           </p>

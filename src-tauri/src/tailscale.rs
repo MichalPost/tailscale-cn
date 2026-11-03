@@ -217,8 +217,9 @@ pub fn kernel_info() -> KernelInfo {
         .trim()
         .to_string();
     let cli_ok = probe().is_ok();
-    let health = daemon_health();
-    let ready = health.is_ok();
+    let reachable = daemon_reachable();
+    // UI "ready" = LocalAPI up (incl. NoState). IPN login is a separate step.
+    let ready = reachable.is_ok();
     KernelInfo {
         bundled,
         cli_path: cli.display().to_string(),
@@ -228,7 +229,7 @@ pub fn kernel_info() -> KernelInfo {
             .unwrap_or_default(),
         version_file,
         ready,
-        detail: match health {
+        detail: match reachable {
             Ok(state) => format!("服务正常 · {state}"),
             Err(e) => {
                 if cli_ok {
@@ -245,21 +246,19 @@ pub fn kernel_info() -> KernelInfo {
 pub fn wake_kernel() -> Result<String, String> {
     #[cfg(not(windows))]
     {
-        return daemon_health();
+        return daemon_reachable();
     }
     #[cfg(windows)]
     {
-        if daemon_health().is_ok() {
+        if daemon_reachable().is_ok() {
             return Ok("组网服务已在运行".into());
         }
         let _ = Command::new("net")
             .args(["start", "Tailscale"])
             .output();
-        std::thread::sleep(std::time::Duration::from_millis(800));
-        match daemon_health() {
-            Ok(_) => Ok("已启动组网服务".into()),
-            Err(e) => Err(e),
-        }
+        wait_daemon_reachable(8)
+            .map(|_| "已启动组网服务".into())
+            .map_err(|e| e)
     }
 }
 
@@ -278,37 +277,18 @@ pub fn stop_kernel() -> Result<String, String> {
 
 #[cfg(windows)]
 fn stop_kernel_windows() -> Result<String, String> {
-    if daemon_health().is_err() {
+    if daemon_reachable().is_err() {
         return Ok("组网服务已停止".into());
     }
 
-    let out = Command::new("net")
-        .args(["stop", "Tailscale"])
-        .output()
-        .map_err(|e| format!("无法执行 net stop：{e}"))?;
+    let detail = run_service_ops(false)?;
     std::thread::sleep(std::time::Duration::from_millis(800));
-    if daemon_health().is_err() {
-        return Ok("已停止组网服务".into());
-    }
-
-    // Elevation fallback (service stop often needs admin).
-    let ps = "Start-Process -FilePath 'net.exe' -ArgumentList 'stop','Tailscale' -Verb RunAs -Wait; exit 0";
-    let elevated = Command::new("powershell")
-        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps])
-        .output()
-        .map_err(|e| format!("无法提权停止服务：{e}"))?;
-    if !elevated.status.success() {
-        let err = String::from_utf8_lossy(&elevated.stderr);
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        return Err(format!(
-            "停止组网服务失败（可能需要管理员权限）。{} {}",
-            err.trim(),
-            stdout.trim()
-        ));
-    }
-    std::thread::sleep(std::time::Duration::from_millis(800));
-    if daemon_health().is_err() {
-        Ok("已停止组网服务".into())
+    if daemon_reachable().is_err() {
+        Ok(if detail.is_empty() {
+            "已停止组网服务".into()
+        } else {
+            format!("已停止组网服务。{detail}")
+        })
     } else {
         Err("已尝试停止，但服务仍在响应。请在 Windows「服务」里手动停止 Tailscale。".into())
     }
@@ -329,54 +309,178 @@ pub fn ensure_kernel() -> Result<String, String> {
 }
 
 #[cfg(windows)]
-fn ensure_kernel_windows() -> Result<String, String> {
-    if daemon_health().is_ok() {
-        return Ok("组网服务已可用".into());
-    }
-
-    let daemon = daemon_program().ok_or_else(|| {
-        "安装包内未找到组网服务文件。请重新安装 TailCN（完整安装包）。".to_string()
-    })?;
-
-    // Try starting existing service first (no elevation needed if already installed).
-    let _ = Command::new("net")
-        .args(["start", "Tailscale"])
-        .output();
-    std::thread::sleep(std::time::Duration::from_millis(800));
-    if daemon_health().is_ok() {
-        return Ok("已启动组网服务".into());
-    }
-
-    // Elevate: (re)install OUR bundled daemon as the system service, then start.
-    // Official client uses the same service name; re-pointing ImagePath keeps TailCN
-    // independent after the official tray is closed/uninstalled.
-    let daemon_str = daemon.display().to_string().replace('\'', "''");
-    let ps = format!(
-        "$ErrorActionPreference = 'Continue'; \
-         $p = Start-Process -FilePath '{daemon_str}' -ArgumentList 'install-system-daemon' -Verb RunAs -Wait -PassThru; \
-         Start-Process -FilePath 'net.exe' -ArgumentList 'start','Tailscale' -Verb RunAs -Wait; \
-         if ($p -ne $null -and $p.ExitCode -ne 0 -and $p.ExitCode -ne $null) {{ exit $p.ExitCode }}; \
-         exit 0"
-    );
-    let out = Command::new("powershell")
-        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps])
+fn is_process_elevated() -> bool {
+    // `net session` succeeds only for administrators.
+    Command::new("net")
+        .args(["session"])
         .output()
-        .map_err(|e| format!("无法提权安装服务：{e}"))?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        let stdout = String::from_utf8_lossy(&out.stdout);
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+#[cfg(windows)]
+fn wait_daemon_reachable(attempts: u32) -> Result<String, String> {
+    let mut last = "组网服务未响应".to_string();
+    for i in 0..attempts {
+        match daemon_reachable() {
+            Ok(s) => return Ok(s),
+            Err(e) => last = e,
+        }
+        if i + 1 < attempts {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+    }
+    Err(last)
+}
+
+/// Run install-system-daemon + start, or stop. If already elevated, do it in-process
+/// (no nested UAC — that often fails when user "以管理员运行" TailCN).
+#[cfg(windows)]
+fn run_service_ops(install_and_start: bool) -> Result<String, String> {
+    let daemon = daemon_program().ok_or_else(|| {
+        "安装包内未找到组网服务文件（kernel\\tailscaled.exe）。请用完整安装包重装 TailCN。".to_string()
+    })?;
+    let kernel_dir = daemon
+        .parent()
+        .ok_or_else(|| "无法解析内核目录".to_string())?;
+    let wintun = kernel_dir.join("wintun.dll");
+    if !wintun.is_file() {
         return Err(format!(
-            "安装组网服务失败（需要管理员权限）。关闭官方 Tailscale 后若断连，请允许提权，用内嵌内核重新注册服务。{} {}",
-            err.trim(),
-            stdout.trim()
+            "缺少 {}。请重装完整安装包。",
+            wintun.display()
         ));
     }
 
-    std::thread::sleep(std::time::Duration::from_secs(2));
-    if daemon_health().is_ok() {
-        Ok("已用内嵌内核注册并启动组网服务（不再依赖官方客户端窗口）".into())
+    let daemon_str = daemon.display().to_string();
+    let dir_str = kernel_dir.display().to_string();
+    let elevated = is_process_elevated();
+
+    if elevated {
+        let mut log = String::from("已检测到管理员权限，直接注册服务（不再弹 UAC）。");
+        if install_and_start {
+            // Stop any existing Tailscale service so ImagePath can be rewritten.
+            let _ = Command::new("net").args(["stop", "Tailscale"]).output();
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            let install = Command::new(&daemon)
+                .arg("install-system-daemon")
+                .current_dir(kernel_dir)
+                .output()
+                .map_err(|e| format!("执行 install-system-daemon 失败：{e}"))?;
+            let stderr = String::from_utf8_lossy(&install.stderr);
+            let stdout = String::from_utf8_lossy(&install.stdout);
+            if !install.status.success() {
+                // Exit 1 sometimes means "already installed" — continue to start.
+                log.push_str(&format!(
+                    " install 退出码 {:?}：{} {}",
+                    install.status.code(),
+                    stdout.trim(),
+                    stderr.trim()
+                ));
+            }
+            let start = Command::new("net")
+                .args(["start", "Tailscale"])
+                .output()
+                .map_err(|e| format!("net start 失败：{e}"))?;
+            if !start.status.success() {
+                let s_err = String::from_utf8_lossy(&start.stderr);
+                let s_out = String::from_utf8_lossy(&start.stdout);
+                // 1056 = already running — treat as ok
+                let msg = format!("{} {}", s_out.trim(), s_err.trim());
+                if !msg.contains("1056") && !msg.to_lowercase().contains("already") {
+                    return Err(format!(
+                        "net start Tailscale 失败。{msg}。可在「服务」里手动启动 Tailscale，确认映像路径为：{daemon_str}"
+                    ));
+                }
+            }
+        } else {
+            let stop = Command::new("net")
+                .args(["stop", "Tailscale"])
+                .output()
+                .map_err(|e| format!("net stop 失败：{e}"))?;
+            if !stop.status.success() {
+                let msg = format!(
+                    "{} {}",
+                    String::from_utf8_lossy(&stop.stdout).trim(),
+                    String::from_utf8_lossy(&stop.stderr).trim()
+                );
+                if !msg.contains("1062") && !msg.to_lowercase().contains("not started") {
+                    return Err(format!("net stop Tailscale 失败。{msg}"));
+                }
+            }
+        }
+        return Ok(log);
+    }
+
+    // Not elevated: one UAC prompt runs a script that stops → install → start.
+    let daemon_ps = daemon_str.replace('\'', "''");
+    let dir_ps = dir_str.replace('\'', "''");
+    let body = if install_and_start {
+        format!(
+            "$ErrorActionPreference='Continue'; \
+             Set-Location -LiteralPath '{dir_ps}'; \
+             try {{ net stop Tailscale | Out-Null }} catch {{}}; \
+             $p = Start-Process -FilePath '{daemon_ps}' -ArgumentList 'install-system-daemon' -WorkingDirectory '{dir_ps}' -Wait -PassThru -WindowStyle Hidden; \
+             $s = Start-Process -FilePath 'net.exe' -ArgumentList 'start','Tailscale' -Wait -PassThru -WindowStyle Hidden; \
+             if ($null -eq $p) {{ Write-Error 'install-system-daemon 未能启动'; exit 1 }}; \
+             if ($p.ExitCode -ne 0 -and $p.ExitCode -ne $null) {{ Write-Output \"install exit=$($p.ExitCode)\"; }}; \
+             if ($null -ne $s -and $s.ExitCode -ne 0 -and $s.ExitCode -ne 1056) {{ Write-Error \"net start exit=$($s.ExitCode)\"; exit $s.ExitCode }}; \
+             exit 0"
+        )
     } else {
-        Err("服务已尝试安装，但暂时还读不到状态。请重启应用后再试；若仍失败，请在「服务」里确认 Tailscale 已启动。".into())
+        "try { net stop Tailscale } catch {}; exit 0".into()
+    };
+    // Wrap in elevated powershell only when needed.
+    let outer = format!(
+        "$ErrorActionPreference='Stop'; \
+         $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator); \
+         $script = @'\n{body}\n'@; \
+         if ($isAdmin) {{ Invoke-Expression $script; exit $LASTEXITCODE }}; \
+         $tmp = [IO.Path]::Combine($env:TEMP, 'tailcn-svc-' + [guid]::NewGuid().ToString('n') + '.ps1'); \
+         Set-Content -LiteralPath $tmp -Value $script -Encoding UTF8; \
+         try {{ \
+           $p = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',$tmp) -Verb RunAs -Wait -PassThru; \
+           if ($null -eq $p) {{ Write-Error '用户取消了管理员授权（UAC）'; exit 1 }}; \
+           exit $p.ExitCode \
+         }} finally {{ Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }}"
+    );
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &outer])
+        .output()
+        .map_err(|e| format!("无法启动提权脚本：{e}"))?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if !out.status.success() {
+        return Err(format!(
+            "注册/启停组网服务失败。若弹出 UAC 请点「是」；若已用管理员打开 TailCN 仍失败，请把下面详情发出来。\n{}\n{}",
+            stdout.trim(),
+            stderr.trim()
+        ));
+    }
+    Ok(stdout.trim().to_string())
+}
+
+#[cfg(windows)]
+fn ensure_kernel_windows() -> Result<String, String> {
+    if daemon_reachable().is_ok() {
+        return Ok("组网服务已可用".into());
+    }
+
+    // Soft start first (no UAC).
+    let _ = Command::new("net")
+        .args(["start", "Tailscale"])
+        .output();
+    if wait_daemon_reachable(4).is_ok() {
+        return Ok("已启动组网服务".into());
+    }
+
+    let detail = run_service_ops(true)?;
+    match wait_daemon_reachable(12) {
+        Ok(state) => Ok(format!(
+            "已用内嵌内核注册并启动组网服务（状态 {state}）。{detail}"
+        )),
+        Err(e) => Err(format!(
+            "{e}\n{detail}\n可打开「services.msc」查看服务 Tailscale 是否正在运行、映像路径是否指向 TailCN\\kernel\\tailscaled.exe。"
+        )),
     }
 }
 
@@ -655,14 +759,14 @@ pub fn get_status() -> Result<StatusView, String> {
 
 pub fn set_running(want: bool) -> Result<String, String> {
     if want {
-        // Official tray Exit often leaves the Windows service down / NoState.
+        // Official tray Exit often leaves the Windows service down.
         let _ = wake_kernel();
-        if daemon_health().is_err() {
+        if daemon_reachable().is_err() {
             let _ = ensure_kernel();
         }
         run_cli(&["up"]).or_else(|e| {
             Err(format!(
-                "{e}（若刚关掉官方客户端，请先在总览点「启动组网服务」）"
+                "{e}（若刚关掉官方客户端，请先点「启动」组网服务）"
             ))
         })
     } else {
@@ -747,7 +851,7 @@ fn backend_state_quick() -> String {
 /// Does not block until the user finishes signing in.
 pub fn login() -> Result<String, String> {
     let _ = wake_kernel();
-    if daemon_health().is_err() {
+    if daemon_reachable().is_err() {
         let _ = ensure_kernel();
     }
 
@@ -799,18 +903,31 @@ pub fn probe() -> Result<String, String> {
     })
 }
 
-/// Daemon is answering LocalAPI with a usable BackendState (not NoState).
-pub fn daemon_health() -> Result<String, String> {
-    let text = run_cli(&["status", "--json"]).map_err(|_| {
-        "无法连接组网服务。关闭官方客户端后若断连，请点「启动组网服务」——TailCN 用同一 Windows 服务名 Tailscale，可用内嵌内核拉起。".to_string()
+/// LocalAPI answers (service process is up). `NoState` still counts as reachable.
+pub fn daemon_reachable() -> Result<String, String> {
+    let text = run_cli(&["status", "--json"]).map_err(|e| {
+        format!(
+            "无法连接组网服务（{e}）。请点「启动」注册/拉起 Windows 服务 Tailscale。"
+        )
     })?;
     let state = serde_json::from_str::<Value>(&text)
         .ok()
         .map(|v| str_field(&v, "BackendState"))
-        .unwrap_or_default();
-    if state.is_empty() || state == "NoState" {
+        .unwrap_or_else(|| "Unknown".into());
+    Ok(if state.is_empty() {
+        "Unknown".into()
+    } else {
+        state
+    })
+}
+
+/// Daemon reachable with a meaningful BackendState (not empty / NoState).
+#[allow(dead_code)]
+pub fn daemon_health() -> Result<String, String> {
+    let state = daemon_reachable()?;
+    if state == "NoState" {
         return Err(
-            "组网服务未就绪（NoState）。官方客户端退出后可能停掉了服务；请点「启动组网服务」，无需再开官方窗口。".into(),
+            "组网服务已在跑，但状态为 NoState（常见于刚启动）。可点总览「连接」或「浏览器登录」完成上线。".into(),
         );
     }
     Ok(state)
