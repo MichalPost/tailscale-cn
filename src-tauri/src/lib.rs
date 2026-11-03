@@ -110,162 +110,147 @@ fn ts_ensure_kernel() -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn api_test(token: String, tailnet: String) -> Result<String, String> {
-    api::test_token(token, tailnet).await
+async fn api_test(auth: api::ApiAuth) -> Result<String, String> {
+    api::test_auth(auth).await
 }
 
 #[tauri::command]
-async fn api_list_devices(
-    token: String,
-    tailnet: String,
-) -> Result<Vec<api::ApiDevice>, String> {
-    api::list_devices(token, tailnet).await
+async fn api_list_devices(auth: api::ApiAuth) -> Result<Vec<api::ApiDevice>, String> {
+    api::list_devices(auth).await
 }
 
 #[tauri::command]
-async fn api_delete_device(token: String, device_id: String) -> Result<(), String> {
-    api::delete_device(token, device_id).await
+async fn api_delete_device(auth: api::ApiAuth, device_id: String) -> Result<(), String> {
+    api::delete_device(auth, device_id).await
 }
 
 #[tauri::command]
 async fn api_authorize_device(
-    token: String,
+    auth: api::ApiAuth,
     device_id: String,
     authorized: bool,
 ) -> Result<(), String> {
-    api::authorize_device(token, device_id, authorized).await
+    api::authorize_device(auth, device_id, authorized).await
 }
 
 #[tauri::command]
 async fn api_set_device_name(
-    token: String,
+    auth: api::ApiAuth,
     device_id: String,
     name: String,
 ) -> Result<(), String> {
-    api::set_device_name(token, device_id, name).await
+    api::set_device_name(auth, device_id, name).await
 }
 
 #[tauri::command]
 async fn api_set_device_tags(
-    token: String,
+    auth: api::ApiAuth,
     device_id: String,
     tags: Vec<String>,
 ) -> Result<(), String> {
-    api::set_device_tags(token, device_id, tags).await
+    api::set_device_tags(auth, device_id, tags).await
 }
 
 #[tauri::command]
-async fn api_expire_device(token: String, device_id: String) -> Result<(), String> {
-    api::expire_device(token, device_id).await
+async fn api_expire_device(auth: api::ApiAuth, device_id: String) -> Result<(), String> {
+    api::expire_device(auth, device_id).await
 }
 
 #[tauri::command]
 async fn api_set_device_key_expiry(
-    token: String,
+    auth: api::ApiAuth,
     device_id: String,
     key_expiry_disabled: bool,
 ) -> Result<(), String> {
-    api::set_device_key_expiry(token, device_id, key_expiry_disabled).await
+    api::set_device_key_expiry(auth, device_id, key_expiry_disabled).await
 }
 
 #[tauri::command]
 async fn api_set_device_routes(
-    token: String,
+    auth: api::ApiAuth,
     device_id: String,
     routes: Vec<String>,
 ) -> Result<serde_json::Value, String> {
-    api::set_device_routes(token, device_id, routes).await
+    api::set_device_routes(auth, device_id, routes).await
 }
 
 #[tauri::command]
-async fn api_get_dns(token: String, tailnet: String) -> Result<api::DnsView, String> {
-    api::get_dns(token, tailnet).await
+async fn api_get_dns(auth: api::ApiAuth) -> Result<api::DnsView, String> {
+    api::get_dns(auth).await
 }
 
 #[tauri::command]
 async fn api_set_dns_nameservers(
-    token: String,
-    tailnet: String,
+    auth: api::ApiAuth,
     nameservers: Vec<String>,
 ) -> Result<api::DnsView, String> {
-    api::set_dns_nameservers(token, tailnet, nameservers).await
+    api::set_dns_nameservers(auth, nameservers).await
 }
 
 #[tauri::command]
 async fn api_set_magic_dns(
-    token: String,
-    tailnet: String,
+    auth: api::ApiAuth,
     magic_dns: bool,
 ) -> Result<api::DnsView, String> {
-    api::set_magic_dns(token, tailnet, magic_dns).await
+    api::set_magic_dns(auth, magic_dns).await
 }
 
 #[tauri::command]
 async fn api_set_dns_search_paths(
-    token: String,
-    tailnet: String,
+    auth: api::ApiAuth,
     search_paths: Vec<String>,
 ) -> Result<api::DnsView, String> {
-    api::set_dns_search_paths(token, tailnet, search_paths).await
+    api::set_dns_search_paths(auth, search_paths).await
 }
 
 #[tauri::command]
-async fn api_get_acl(
-    token: String,
-    tailnet: String,
-) -> Result<(String, Option<String>), String> {
-    api::get_acl(token, tailnet).await
+async fn api_get_acl(auth: api::ApiAuth) -> Result<(String, Option<String>), String> {
+    api::get_acl(auth).await
 }
 
 #[tauri::command]
 async fn api_set_acl(
-    token: String,
-    tailnet: String,
+    auth: api::ApiAuth,
     acl: String,
     etag: Option<String>,
 ) -> Result<(String, Option<String>), String> {
-    api::set_acl(token, tailnet, acl, etag).await
+    api::set_acl(auth, acl, etag).await
 }
 
 #[tauri::command]
-async fn api_list_users(token: String, tailnet: String) -> Result<Vec<api::ApiUser>, String> {
-    api::list_users(token, tailnet).await
+async fn api_list_users(auth: api::ApiAuth) -> Result<Vec<api::ApiUser>, String> {
+    api::list_users(auth).await
 }
 
 #[tauri::command]
-async fn api_list_keys(token: String, tailnet: String) -> Result<Vec<api::ApiKeyInfo>, String> {
-    api::list_keys(token, tailnet).await
+async fn api_list_keys(auth: api::ApiAuth) -> Result<Vec<api::ApiKeyInfo>, String> {
+    api::list_keys(auth).await
 }
 
 #[tauri::command]
 async fn api_create_auth_key(
-    token: String,
-    tailnet: String,
+    auth: api::ApiAuth,
     req: api::CreateAuthKeyRequest,
 ) -> Result<api::ApiKeyInfo, String> {
-    api::create_auth_key(token, tailnet, req).await
+    api::create_auth_key(auth, req).await
 }
 
 #[tauri::command]
-async fn api_delete_key(token: String, tailnet: String, key_id: String) -> Result<(), String> {
-    api::delete_key(token, tailnet, key_id).await
+async fn api_delete_key(auth: api::ApiAuth, key_id: String) -> Result<(), String> {
+    api::delete_key(auth, key_id).await
 }
 
 #[tauri::command]
-async fn api_get_settings(
-    token: String,
-    tailnet: String,
-) -> Result<api::TailnetSettingsView, String> {
-    api::get_settings(token, tailnet).await
+async fn api_get_settings(auth: api::ApiAuth) -> Result<api::TailnetSettingsView, String> {
+    api::get_settings(auth).await
 }
 
 #[tauri::command]
 async fn api_patch_settings(
-    token: String,
-    tailnet: String,
+    auth: api::ApiAuth,
     patch: serde_json::Value,
 ) -> Result<api::TailnetSettingsView, String> {
-    api::patch_settings(token, tailnet, patch).await
+    api::patch_settings(auth, patch).await
 }
 
 fn show_main(app: &AppHandle) {

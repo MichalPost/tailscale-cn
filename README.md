@@ -43,7 +43,7 @@ bun run tauri build
 - 内嵌开源组网服务；总览 / 设备 / 出口 / 网络 / 偏好
 - 登录登出、文件传输、服务分享、诊断与中继
 - 浅色 / 深色主题；页面懒加载、过渡导航与乐观连接开关
-- 云端管理（[Tailscale API](https://tailscale.com/docs/reference/tailscale-api)）：需 API 访问令牌；设备审批/改名/标签/路由、DNS、ACL、用户、授权密钥、组网设置
+- 云端管理（[Tailscale API](https://tailscale.com/docs/reference/tailscale-api)）：支持 API 访问令牌或 [OAuth / 信任凭证](https://tailscale.com/docs/features/oauth-clients)；设备审批/改名/标签/路由、DNS、ACL、用户、授权密钥、组网设置
 
 ## 说明
 

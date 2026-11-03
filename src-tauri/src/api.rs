@@ -1,11 +1,53 @@
 //! Tailscale Control API (https://api.tailscale.com/api/v2)
-//! Auth requires an API access token (tskey-api-…) or OAuth-derived token —
-//! ordinary login passwords cannot call the API.
+//! Auth: personal API access token (tskey-api-…) **or** OAuth client credentials
+//! (trust credentials) exchanged at /oauth/token. Login passwords cannot call the API.
+//! Docs: https://tailscale.com/docs/features/oauth-clients
+//!       https://tailscale.com/docs/reference/trust-credentials
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 const API_BASE: &str = "https://api.tailscale.com/api/v2";
+const OAUTH_TOKEN_URL: &str = "https://api.tailscale.com/api/v2/oauth/token";
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiAuth {
+    /// `"token"` (personal API access token) or `"oauth"` (client credentials).
+    #[serde(default = "default_auth_mode")]
+    pub mode: String,
+    #[serde(default)]
+    pub token: String,
+    #[serde(default)]
+    pub client_id: String,
+    #[serde(default)]
+    pub client_secret: String,
+    #[serde(default = "default_tailnet")]
+    pub tailnet: String,
+    /// Optional space-delimited scopes when requesting an OAuth access token.
+    #[serde(default)]
+    pub scopes: String,
+    /// Optional space-delimited tags (devices:core / auth_keys).
+    #[serde(default)]
+    pub tags: String,
+}
+
+fn default_auth_mode() -> String {
+    "token".into()
+}
+fn default_tailnet() -> String {
+    "-".into()
+}
+
+struct CachedOauth {
+    key: String,
+    access: String,
+    expires_at: Instant,
+}
+
+static OAUTH_CACHE: Mutex<Option<CachedOauth>> = Mutex::new(None);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -105,39 +147,123 @@ fn normalize_tailnet(tailnet: &str) -> String {
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent(concat!("TailCN/", env!("CARGO_PKG_VERSION")))
-        .timeout(std::time::Duration::from_secs(45))
+        .timeout(Duration::from_secs(45))
         .build()
         .map_err(|e| e.to_string())
 }
 
+fn uses_oauth(auth: &ApiAuth) -> bool {
+    auth.mode.eq_ignore_ascii_case("oauth")
+        || (auth.token.trim().is_empty()
+            && !auth.client_id.trim().is_empty()
+            && !auth.client_secret.trim().is_empty())
+}
+
+/// Resolve a Bearer access token from personal API key or OAuth client credentials.
+pub async fn resolve_token(auth: &ApiAuth) -> Result<String, String> {
+    if uses_oauth(auth) {
+        return oauth_access_token(auth).await;
+    }
+    let token = auth.token.trim();
+    if token.is_empty() {
+        return Err(
+            "请填写 API 访问令牌，或改用 OAuth 客户端（信任凭证）ID / 密钥".into(),
+        );
+    }
+    if !token.starts_with("tskey-") {
+        return Err("令牌格式看起来不对，应以 tskey- 开头".into());
+    }
+    Ok(token.to_string())
+}
+
+async fn oauth_access_token(auth: &ApiAuth) -> Result<String, String> {
+    let client_id = auth.client_id.trim();
+    let client_secret = auth.client_secret.trim();
+    if client_id.is_empty() || client_secret.is_empty() {
+        return Err("OAuth 模式需要客户端 ID 和客户端密钥（信任凭证）".into());
+    }
+    let scopes = auth.scopes.trim();
+    let tags = auth.tags.trim();
+    let cache_key = format!("{client_id}|{scopes}|{tags}");
+
+    if let Ok(guard) = OAUTH_CACHE.lock() {
+        if let Some(cached) = guard.as_ref() {
+            if cached.key == cache_key && Instant::now() < cached.expires_at {
+                return Ok(cached.access.clone());
+            }
+        }
+    }
+
+    let mut form = vec![
+        ("client_id", client_id.to_string()),
+        ("client_secret", client_secret.to_string()),
+    ];
+    if !scopes.is_empty() {
+        form.push(("scope", scopes.to_string()));
+    }
+    if !tags.is_empty() {
+        form.push(("tags", tags.to_string()));
+    }
+
+    let resp = client()?
+        .post(OAUTH_TOKEN_URL)
+        .form(&form)
+        .send()
+        .await
+        .map_err(|e| format!("OAuth 换票失败：{e}"))?;
+    let status = resp.status();
+    let text = resp.text().await.map_err(|e| e.to_string())?;
+    if !status.is_success() {
+        return Err(format!("OAuth 换票 {status}: {text}"));
+    }
+    let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let access = v
+        .get("access_token")
+        .and_then(|x| x.as_str())
+        .ok_or_else(|| "OAuth 响应缺少 access_token".to_string())?
+        .to_string();
+    let expires_in = v
+        .get("expires_in")
+        .and_then(|x| x.as_u64())
+        .unwrap_or(3600);
+    // Refresh ~60s early; token lifetime is 1 hour per docs.
+    let ttl = expires_in.saturating_sub(60).max(30);
+
+    if let Ok(mut guard) = OAUTH_CACHE.lock() {
+        *guard = Some(CachedOauth {
+            key: cache_key,
+            access: access.clone(),
+            expires_at: Instant::now() + Duration::from_secs(ttl),
+        });
+    }
+    Ok(access)
+}
+
 async fn request(
-    token: &str,
+    auth: &ApiAuth,
     method: reqwest::Method,
     path: &str,
     body: Option<Value>,
     accept: Option<&str>,
 ) -> Result<(String, Option<String>), String> {
-    let token = token.trim();
-    if token.is_empty() {
-        return Err("请先填写 API 访问令牌（在管理后台「密钥」页生成）".into());
-    }
-    if !(token.starts_with("tskey-api-")
-        || token.starts_with("tskey-client-")
-        || token.starts_with("tskey-auth-")
-        || token.starts_with("tskey-"))
-    {
-        return Err("令牌格式看起来不对，应以 tskey- 开头".into());
-    }
+    let token = resolve_token(auth).await?;
 
     let url = if path.starts_with("http") {
         path.to_string()
     } else {
-        format!("{API_BASE}{}", if path.starts_with('/') { path.to_string() } else { format!("/{path}") })
+        format!(
+            "{API_BASE}{}",
+            if path.starts_with('/') {
+                path.to_string()
+            } else {
+                format!("/{path}")
+            }
+        )
     };
 
     let mut req = client()?
         .request(method, &url)
-        .bearer_auth(token)
+        .bearer_auth(&token)
         .header("Content-Type", "application/json");
 
     if let Some(a) = accept {
@@ -274,10 +400,15 @@ fn str_array(v: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-pub async fn test_token(token: String, tailnet: String) -> Result<String, String> {
-    let tn = normalize_tailnet(&tailnet);
+pub async fn test_auth(auth: ApiAuth) -> Result<String, String> {
+    let kind = if uses_oauth(&auth) {
+        "OAuth 客户端"
+    } else {
+        "API 访问令牌"
+    };
+    let tn = normalize_tailnet(&auth.tailnet);
     let (raw, _) = request(
-        &token,
+        &auth,
         reqwest::Method::GET,
         &format!("/tailnet/{tn}/devices?fields=default"),
         None,
@@ -285,13 +416,16 @@ pub async fn test_token(token: String, tailnet: String) -> Result<String, String
     )
     .await?;
     let devices = parse_devices(&raw)?;
-    Ok(format!("凭证有效 · 组网内可见 {} 台设备", devices.len()))
+    Ok(format!(
+        "{kind}有效 · 组网内可见 {} 台设备",
+        devices.len()
+    ))
 }
 
-pub async fn list_devices(token: String, tailnet: String) -> Result<Vec<ApiDevice>, String> {
-    let tn = normalize_tailnet(&tailnet);
+pub async fn list_devices(auth: ApiAuth) -> Result<Vec<ApiDevice>, String> {
+    let tn = normalize_tailnet(&auth.tailnet);
     let (raw, _) = request(
-        &token,
+        &auth,
         reqwest::Method::GET,
         &format!("/tailnet/{tn}/devices?fields=all"),
         None,
@@ -301,9 +435,9 @@ pub async fn list_devices(token: String, tailnet: String) -> Result<Vec<ApiDevic
     parse_devices(&raw)
 }
 
-pub async fn delete_device(token: String, device_id: String) -> Result<(), String> {
+pub async fn delete_device(auth: ApiAuth, device_id: String) -> Result<(), String> {
     request(
-        &token,
+        &auth,
         reqwest::Method::DELETE,
         &format!("/device/{device_id}"),
         None,
@@ -314,12 +448,12 @@ pub async fn delete_device(token: String, device_id: String) -> Result<(), Strin
 }
 
 pub async fn authorize_device(
-    token: String,
+    auth: ApiAuth,
     device_id: String,
     authorized: bool,
 ) -> Result<(), String> {
     request(
-        &token,
+        &auth,
         reqwest::Method::POST,
         &format!("/device/{device_id}/authorized"),
         Some(json!({ "authorized": authorized })),
@@ -330,12 +464,12 @@ pub async fn authorize_device(
 }
 
 pub async fn set_device_name(
-    token: String,
+    auth: ApiAuth,
     device_id: String,
     name: String,
 ) -> Result<(), String> {
     request(
-        &token,
+        &auth,
         reqwest::Method::POST,
         &format!("/device/{device_id}/name"),
         Some(json!({ "name": name })),
@@ -346,12 +480,12 @@ pub async fn set_device_name(
 }
 
 pub async fn set_device_tags(
-    token: String,
+    auth: ApiAuth,
     device_id: String,
     tags: Vec<String>,
 ) -> Result<(), String> {
     request(
-        &token,
+        &auth,
         reqwest::Method::POST,
         &format!("/device/{device_id}/tags"),
         Some(json!({ "tags": tags })),
@@ -361,9 +495,9 @@ pub async fn set_device_tags(
     Ok(())
 }
 
-pub async fn expire_device(token: String, device_id: String) -> Result<(), String> {
+pub async fn expire_device(auth: ApiAuth, device_id: String) -> Result<(), String> {
     request(
-        &token,
+        &auth,
         reqwest::Method::POST,
         &format!("/device/{device_id}/expire"),
         None,
@@ -374,12 +508,12 @@ pub async fn expire_device(token: String, device_id: String) -> Result<(), Strin
 }
 
 pub async fn set_device_key_expiry(
-    token: String,
+    auth: ApiAuth,
     device_id: String,
     key_expiry_disabled: bool,
 ) -> Result<(), String> {
     request(
-        &token,
+        &auth,
         reqwest::Method::POST,
         &format!("/device/{device_id}/key"),
         Some(json!({ "keyExpiryDisabled": key_expiry_disabled })),
@@ -390,12 +524,12 @@ pub async fn set_device_key_expiry(
 }
 
 pub async fn set_device_routes(
-    token: String,
+    auth: ApiAuth,
     device_id: String,
     routes: Vec<String>,
 ) -> Result<Value, String> {
     let (raw, _) = request(
-        &token,
+        &auth,
         reqwest::Method::POST,
         &format!("/device/{device_id}/routes"),
         Some(json!({ "routes": routes })),
@@ -405,10 +539,10 @@ pub async fn set_device_routes(
     serde_json::from_str(&raw).map_err(|e| e.to_string())
 }
 
-pub async fn get_dns(token: String, tailnet: String) -> Result<DnsView, String> {
-    let tn = normalize_tailnet(&tailnet);
+pub async fn get_dns(auth: ApiAuth) -> Result<DnsView, String> {
+    let tn = normalize_tailnet(&auth.tailnet);
     let (ns_raw, _) = request(
-        &token,
+        &auth,
         reqwest::Method::GET,
         &format!("/tailnet/{tn}/dns/nameservers"),
         None,
@@ -416,7 +550,7 @@ pub async fn get_dns(token: String, tailnet: String) -> Result<DnsView, String> 
     )
     .await?;
     let (pref_raw, _) = request(
-        &token,
+        &auth,
         reqwest::Method::GET,
         &format!("/tailnet/{tn}/dns/preferences"),
         None,
@@ -424,7 +558,7 @@ pub async fn get_dns(token: String, tailnet: String) -> Result<DnsView, String> 
     )
     .await?;
     let (search_raw, _) = request(
-        &token,
+        &auth,
         reqwest::Method::GET,
         &format!("/tailnet/{tn}/dns/searchpaths"),
         None,
@@ -444,60 +578,54 @@ pub async fn get_dns(token: String, tailnet: String) -> Result<DnsView, String> 
 }
 
 pub async fn set_dns_nameservers(
-    token: String,
-    tailnet: String,
+    auth: ApiAuth,
     nameservers: Vec<String>,
 ) -> Result<DnsView, String> {
-    let tn = normalize_tailnet(&tailnet);
+    let tn = normalize_tailnet(&auth.tailnet);
     request(
-        &token,
+        &auth,
         reqwest::Method::POST,
         &format!("/tailnet/{tn}/dns/nameservers"),
         Some(json!({ "dns": nameservers })),
         None,
     )
     .await?;
-    get_dns(token, tn).await
+    get_dns(auth).await
 }
 
-pub async fn set_magic_dns(
-    token: String,
-    tailnet: String,
-    magic_dns: bool,
-) -> Result<DnsView, String> {
-    let tn = normalize_tailnet(&tailnet);
+pub async fn set_magic_dns(auth: ApiAuth, magic_dns: bool) -> Result<DnsView, String> {
+    let tn = normalize_tailnet(&auth.tailnet);
     request(
-        &token,
+        &auth,
         reqwest::Method::POST,
         &format!("/tailnet/{tn}/dns/preferences"),
         Some(json!({ "magicDNS": magic_dns })),
         None,
     )
     .await?;
-    get_dns(token, tn).await
+    get_dns(auth).await
 }
 
 pub async fn set_dns_search_paths(
-    token: String,
-    tailnet: String,
+    auth: ApiAuth,
     search_paths: Vec<String>,
 ) -> Result<DnsView, String> {
-    let tn = normalize_tailnet(&tailnet);
+    let tn = normalize_tailnet(&auth.tailnet);
     request(
-        &token,
+        &auth,
         reqwest::Method::POST,
         &format!("/tailnet/{tn}/dns/searchpaths"),
         Some(json!({ "searchPaths": search_paths })),
         None,
     )
     .await?;
-    get_dns(token, tn).await
+    get_dns(auth).await
 }
 
-pub async fn get_acl(token: String, tailnet: String) -> Result<(String, Option<String>), String> {
-    let tn = normalize_tailnet(&tailnet);
+pub async fn get_acl(auth: ApiAuth) -> Result<(String, Option<String>), String> {
+    let tn = normalize_tailnet(&auth.tailnet);
     request(
-        &token,
+        &auth,
         reqwest::Method::GET,
         &format!("/tailnet/{tn}/acl"),
         None,
@@ -507,17 +635,16 @@ pub async fn get_acl(token: String, tailnet: String) -> Result<(String, Option<S
 }
 
 pub async fn set_acl(
-    token: String,
-    tailnet: String,
+    auth: ApiAuth,
     acl: String,
     etag: Option<String>,
 ) -> Result<(String, Option<String>), String> {
-    let tn = normalize_tailnet(&tailnet);
-    let token_trim = token.trim().to_string();
+    let tn = normalize_tailnet(&auth.tailnet);
+    let token = resolve_token(&auth).await?;
     let url = format!("{API_BASE}/tailnet/{tn}/acl");
     let mut req = client()?
         .request(reqwest::Method::POST, &url)
-        .bearer_auth(&token_trim)
+        .bearer_auth(&token)
         .header("Content-Type", "application/hujson")
         .header("Accept", "application/hujson")
         .body(acl);
@@ -540,10 +667,10 @@ pub async fn set_acl(
     Ok((text, new_etag))
 }
 
-pub async fn list_users(token: String, tailnet: String) -> Result<Vec<ApiUser>, String> {
-    let tn = normalize_tailnet(&tailnet);
+pub async fn list_users(auth: ApiAuth) -> Result<Vec<ApiUser>, String> {
+    let tn = normalize_tailnet(&auth.tailnet);
     let (raw, _) = request(
-        &token,
+        &auth,
         reqwest::Method::GET,
         &format!("/tailnet/{tn}/users?type=member&role=all"),
         None,
@@ -553,10 +680,10 @@ pub async fn list_users(token: String, tailnet: String) -> Result<Vec<ApiUser>, 
     parse_users(&raw)
 }
 
-pub async fn list_keys(token: String, tailnet: String) -> Result<Vec<ApiKeyInfo>, String> {
-    let tn = normalize_tailnet(&tailnet);
+pub async fn list_keys(auth: ApiAuth) -> Result<Vec<ApiKeyInfo>, String> {
+    let tn = normalize_tailnet(&auth.tailnet);
     let (raw, _) = request(
-        &token,
+        &auth,
         reqwest::Method::GET,
         &format!("/tailnet/{tn}/keys?all=true"),
         None,
@@ -567,11 +694,10 @@ pub async fn list_keys(token: String, tailnet: String) -> Result<Vec<ApiKeyInfo>
 }
 
 pub async fn create_auth_key(
-    token: String,
-    tailnet: String,
+    auth: ApiAuth,
     req: CreateAuthKeyRequest,
 ) -> Result<ApiKeyInfo, String> {
-    let tn = normalize_tailnet(&tailnet);
+    let tn = normalize_tailnet(&auth.tailnet);
     let mut body = json!({
         "keyType": "auth",
         "description": req.description,
@@ -590,7 +716,7 @@ pub async fn create_auth_key(
         body["expirySeconds"] = json!(sec);
     }
     let (raw, _) = request(
-        &token,
+        &auth,
         reqwest::Method::POST,
         &format!("/tailnet/{tn}/keys"),
         Some(body),
@@ -601,10 +727,10 @@ pub async fn create_auth_key(
     Ok(map_key(&v))
 }
 
-pub async fn delete_key(token: String, tailnet: String, key_id: String) -> Result<(), String> {
-    let tn = normalize_tailnet(&tailnet);
+pub async fn delete_key(auth: ApiAuth, key_id: String) -> Result<(), String> {
+    let tn = normalize_tailnet(&auth.tailnet);
     request(
-        &token,
+        &auth,
         reqwest::Method::DELETE,
         &format!("/tailnet/{tn}/keys/{key_id}"),
         None,
@@ -614,13 +740,10 @@ pub async fn delete_key(token: String, tailnet: String, key_id: String) -> Resul
     Ok(())
 }
 
-pub async fn get_settings(
-    token: String,
-    tailnet: String,
-) -> Result<TailnetSettingsView, String> {
-    let tn = normalize_tailnet(&tailnet);
+pub async fn get_settings(auth: ApiAuth) -> Result<TailnetSettingsView, String> {
+    let tn = normalize_tailnet(&auth.tailnet);
     let (raw, _) = request(
-        &token,
+        &auth,
         reqwest::Method::GET,
         &format!("/tailnet/{tn}/settings"),
         None,
@@ -647,18 +770,17 @@ pub async fn get_settings(
 }
 
 pub async fn patch_settings(
-    token: String,
-    tailnet: String,
+    auth: ApiAuth,
     patch: Value,
 ) -> Result<TailnetSettingsView, String> {
-    let tn = normalize_tailnet(&tailnet);
+    let tn = normalize_tailnet(&auth.tailnet);
     request(
-        &token,
+        &auth,
         reqwest::Method::PATCH,
         &format!("/tailnet/{tn}/settings"),
         Some(patch),
         None,
     )
     .await?;
-    get_settings(token, tn).await
+    get_settings(auth).await
 }

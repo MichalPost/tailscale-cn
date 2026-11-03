@@ -114,9 +114,9 @@ export function AccountPage({
             用浏览器完成身份验证，让这台电脑加入组网。不能用来改全网 ACL、DNS、审批设备。
           </p>
           <p>
-            <span className="font-medium text-foreground">API 访问令牌：</span>
-            在网页后台「密钥」页生成（tskey-api-…），保存在 TailCN
-            本机后即可在「云端管理」操作全网。官方不支持用账号密码直接调 API。
+            <span className="font-medium text-foreground">API 访问令牌 / OAuth：</span>
+            在「云端管理」填写个人访问令牌，或 OAuth 客户端 ID+密钥（信任凭证，按 scopes
+            最小授权）。官方不支持用账号密码直接调 API。
           </p>
         </CardContent>
       </Card>

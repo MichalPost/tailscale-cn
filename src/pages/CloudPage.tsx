@@ -18,19 +18,28 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   clearCloudCreds,
   cloudApi,
+  credsReady,
+  emptyCreds,
   getCloudCreds,
   setCloudCreds,
   type ApiDevice,
   type ApiKeyInfo,
   type ApiUser,
+  type AuthMode,
   type CloudCreds,
   type DnsView,
   type TailnetSettingsView,
 } from "@/lib/cloudApi";
+import { cn } from "@/lib/utils";
 
 export function CloudPage() {
-  const [creds, setCreds] = useState<CloudCreds>({ token: "", tailnet: "-" });
+  const [creds, setCreds] = useState<CloudCreds>(emptyCreds());
+  const [mode, setMode] = useState<AuthMode>("token");
   const [tokenDraft, setTokenDraft] = useState("");
+  const [clientIdDraft, setClientIdDraft] = useState("");
+  const [clientSecretDraft, setClientSecretDraft] = useState("");
+  const [scopesDraft, setScopesDraft] = useState("");
+  const [tagsDraft, setTagsDraft] = useState("");
   const [tailnetDraft, setTailnetDraft] = useState("-");
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
@@ -54,9 +63,14 @@ export function CloudPage() {
   useEffect(() => {
     void getCloudCreds().then((c) => {
       setCreds(c);
+      setMode(c.mode);
       setTokenDraft(c.token);
+      setClientIdDraft(c.clientId);
+      setClientSecretDraft(c.clientSecret);
+      setScopesDraft(c.scopes);
+      setTagsDraft(c.tags);
       setTailnetDraft(c.tailnet || "-");
-      setReady(!!c.token);
+      setReady(credsReady(c));
     });
   }, []);
 
@@ -76,7 +90,7 @@ export function CloudPage() {
 
   const refreshAll = useCallback(
     async (c: CloudCreds = creds) => {
-      if (!c.token) return;
+      if (!credsReady(c)) return;
       setBusy(true);
       try {
         const [devs, us, ks, d, s, aclPair] = await Promise.all([
@@ -121,11 +135,18 @@ export function CloudPage() {
     );
   }, [devices, deviceQ]);
 
+  const draftCreds = (): CloudCreds => ({
+    mode,
+    token: tokenDraft.trim(),
+    clientId: clientIdDraft.trim(),
+    clientSecret: clientSecretDraft.trim(),
+    tailnet: tailnetDraft.trim() || "-",
+    scopes: scopesDraft.trim(),
+    tags: tagsDraft.trim(),
+  });
+
   const saveCreds = async () => {
-    const next = {
-      token: tokenDraft.trim(),
-      tailnet: tailnetDraft.trim() || "-",
-    };
+    const next = draftCreds();
     await setCloudCreds(next);
     setCreds(next);
     const msg = await wrap(() => cloudApi.test(next), "凭证已保存并验证");
@@ -135,8 +156,14 @@ export function CloudPage() {
 
   const clearCreds = async () => {
     await clearCloudCreds();
-    setCreds({ token: "", tailnet: "-" });
+    const empty = emptyCreds();
+    setCreds(empty);
+    setMode("token");
     setTokenDraft("");
+    setClientIdDraft("");
+    setClientSecretDraft("");
+    setScopesDraft("");
+    setTagsDraft("");
     setTailnetDraft("-");
     setReady(false);
     setDevices([]);
@@ -145,80 +172,189 @@ export function CloudPage() {
     setDns(null);
     setSettings(null);
     setAcl("");
-    toast.message("已清除本地保存的访问令牌");
+    toast.message("已清除本地保存的云端凭证");
   };
+
+  const canSave =
+    mode === "oauth"
+      ? !!clientIdDraft.trim() && !!clientSecretDraft.trim()
+      : !!tokenDraft.trim();
 
   return (
     <div className="@container/cloud mx-auto max-w-5xl space-y-4 motion-safe:animate-fade-in">
       <header className="space-y-1">
         <h1 className="text-xl font-semibold tracking-tight">云端管理</h1>
         <p className="text-sm text-muted-foreground text-pretty">
-          管理整个组网（设备授权、DNS、访问策略、用户、密钥等）。这些操作走官方控制面
-          API，需要访问令牌；本机登录账号密码不能直接调用。
+          管理整个组网（设备授权、DNS、访问策略、用户、密钥等）。走官方控制面 API：可用个人
+          API 访问令牌，或按最小权限使用 OAuth / 信任凭证；本机登录密码不能直接调用。
         </p>
       </header>
 
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-sm">访问令牌</CardTitle>
+          <CardTitle className="text-sm">云端凭证</CardTitle>
           <CardDescription>
-            在网页后台 → 设置 → 密钥 生成 API 访问令牌（形如 tskey-api-…）。需要所有者 /
-            管理员等角色。组网 ID 可填「-」表示令牌默认组网。
+            推荐长期自动化用 OAuth 客户端（可限定 scopes）；临时管理可用 API 访问令牌。组网 ID
+            填「-」表示凭证默认组网。
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          <div className="grid gap-3 @md/cloud:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="api-token">API 访问令牌</Label>
-              <Input
-                id="api-token"
-                type="password"
-                autoComplete="off"
-                placeholder="tskey-api-…"
-                value={tokenDraft}
-                onChange={(e) => setTokenDraft(e.target.value)}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="api-tailnet">组网 ID</Label>
-              <Input
-                id="api-tailnet"
-                placeholder="-"
-                value={tailnetDraft}
-                onChange={(e) => setTailnetDraft(e.target.value)}
-              />
-            </div>
-          </div>
           <div className="flex flex-wrap gap-2">
-            <Button type="button" size="sm" disabled={busy || !tokenDraft.trim()} onClick={() => void saveCreds()}>
+            {(
+              [
+                ["token", "API 访问令牌"],
+                ["oauth", "OAuth 客户端"],
+              ] as const
+            ).map(([id, label]) => (
+              <Button
+                key={id}
+                type="button"
+                size="sm"
+                variant={mode === id ? "default" : "outline"}
+                onClick={() => setMode(id)}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+
+          {mode === "token" ? (
+            <div className="grid gap-3 @md/cloud:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="api-token">API 访问令牌</Label>
+                <Input
+                  id="api-token"
+                  type="password"
+                  autoComplete="off"
+                  placeholder="tskey-api-…"
+                  value={tokenDraft}
+                  onChange={(e) => setTokenDraft(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="api-tailnet">组网 ID</Label>
+                <Input
+                  id="api-tailnet"
+                  placeholder="-"
+                  value={tailnetDraft}
+                  onChange={(e) => setTailnetDraft(e.target.value)}
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="grid gap-3 @md/cloud:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="oauth-id">客户端 ID</Label>
+                  <Input
+                    id="oauth-id"
+                    autoComplete="off"
+                    placeholder="k…CNTRL 或客户端 ID"
+                    value={clientIdDraft}
+                    onChange={(e) => setClientIdDraft(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="oauth-secret">客户端密钥</Label>
+                  <Input
+                    id="oauth-secret"
+                    type="password"
+                    autoComplete="off"
+                    placeholder="tskey-client-…"
+                    value={clientSecretDraft}
+                    onChange={(e) => setClientSecretDraft(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="grid gap-3 @md/cloud:grid-cols-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="oauth-scopes">Scopes（可选，空格分隔）</Label>
+                  <Input
+                    id="oauth-scopes"
+                    placeholder="devices:core dns policy_file …"
+                    value={scopesDraft}
+                    onChange={(e) => setScopesDraft(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="oauth-tags">Tags（可选，空格分隔）</Label>
+                  <Input
+                    id="oauth-tags"
+                    placeholder="tag:server"
+                    value={tagsDraft}
+                    onChange={(e) => setTagsDraft(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="oauth-tailnet">组网 ID</Label>
+                  <Input
+                    id="oauth-tailnet"
+                    placeholder="-"
+                    value={tailnetDraft}
+                    onChange={(e) => setTailnetDraft(e.target.value)}
+                  />
+                </div>
+              </div>
+              <p className={cn("text-[11px] text-muted-foreground")}>
+                软件会向{" "}
+                <code className="text-[10px]">/api/v2/oauth/token</code>{" "}
+                换取 1 小时短期令牌并自动续期。创建 OAuth 时请在后台勾选对应 scopes；含{" "}
+                <code className="text-[10px]">devices:core</code> /{" "}
+                <code className="text-[10px]">auth_keys</code>{" "}
+                时通常还要选 tags。
+              </p>
+            </div>
+          )}
+
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              size="sm"
+              disabled={busy || !canSave}
+              onClick={() => void saveCreds()}
+            >
               {busy ? <Loader2 className="animate-spin" /> : null}
               保存并验证
             </Button>
-            <Button type="button" size="sm" variant="outline" disabled={busy || !ready} onClick={() => void refreshAll()}>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy || !ready}
+              onClick={() => void refreshAll()}
+            >
               <RefreshCw />
               刷新数据
             </Button>
-            <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void clearCreds()}>
-              清除令牌
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => void clearCreds()}
+            >
+              清除凭证
             </Button>
             <Button
               type="button"
               size="sm"
               variant="outline"
               onClick={() =>
-                void openUrl("https://login.tailscale.com/admin/settings/keys").catch((e) =>
-                  toast.error(String(e)),
-                )
+                void openUrl(
+                  mode === "oauth"
+                    ? "https://login.tailscale.com/admin/settings/trust-credentials"
+                    : "https://login.tailscale.com/admin/settings/keys",
+                ).catch((e) => toast.error(String(e)))
               }
             >
               <ExternalLink />
-              打开密钥页
+              {mode === "oauth" ? "打开信任凭证" : "打开密钥页"}
             </Button>
           </div>
           <p className="text-[11px] text-muted-foreground">
             {ready
-              ? `已就绪 · 当前组网标识 ${creds.tailnet || "-"} · 令牌仅保存在本机`
-              : "尚未配置有效令牌"}
+              ? `已就绪 · ${creds.mode === "oauth" ? "OAuth 客户端" : "API 令牌"} · 组网 ${creds.tailnet || "-"} · 仅保存在本机`
+              : "尚未配置有效凭证"}
           </p>
         </CardContent>
       </Card>
@@ -226,22 +362,46 @@ export function CloudPage() {
       {!ready ? (
         <Card>
           <CardContent className="space-y-2 py-6 text-sm text-muted-foreground">
-            <p className="font-medium text-foreground">为什么不能用登录密码？</p>
-            <p>
-              官方控制面 API 只接受访问令牌（或 OAuth / 信任凭证换取的短期令牌），不接受账号密码。
-              本机「登录」只控制这台设备加入组网；管理全网设备、策略、DNS 需要管理员在后台签发的 API
-              密钥。详见{" "}
-              <button
-                type="button"
-                className="underline underline-offset-2"
-                onClick={() =>
-                  void openUrl("https://tailscale.com/docs/reference/tailscale-api").catch(() => {})
-                }
-              >
-                Tailscale API 文档
-              </button>
-              。
-            </p>
+            <p className="font-medium text-foreground">三种方式怎么选？</p>
+            <ul className="list-disc space-y-1 pl-5">
+              <li>
+                <span className="font-medium text-foreground">本机登录：</span>
+                只让这台设备入网，不能管全网。
+              </li>
+              <li>
+                <span className="font-medium text-foreground">API 访问令牌：</span>
+                个人密钥，权限等同签发者，最长约 90 天。
+              </li>
+              <li>
+                <span className="font-medium text-foreground">OAuth / 信任凭证：</span>
+                客户端 ID+密钥换短期令牌，可按 scopes 最小授权，适合长期放在 TailCN
+                里。详见{" "}
+                <button
+                  type="button"
+                  className="underline underline-offset-2"
+                  onClick={() =>
+                    void openUrl(
+                      "https://tailscale.com/docs/features/oauth-clients",
+                    ).catch(() => {})
+                  }
+                >
+                  OAuth 客户端
+                </button>
+                、
+                <button
+                  type="button"
+                  className="underline underline-offset-2"
+                  onClick={() =>
+                    void openUrl(
+                      "https://tailscale.com/docs/reference/trust-credentials",
+                    ).catch(() => {})
+                  }
+                >
+                  信任凭证
+                </button>
+                。
+              </li>
+            </ul>
           </CardContent>
         </Card>
       ) : (
