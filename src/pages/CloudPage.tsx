@@ -13,7 +13,13 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectOption } from "@/components/ui/select";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
@@ -775,29 +781,33 @@ export function CloudPage() {
                         {u.status || "—"}
                       </Badge>
                       <Select
-                        className="w-auto min-w-[8rem] text-xs"
                         defaultValue={u.role || "member"}
                         disabled={busy}
-                        onChange={(e) =>
+                        onValueChange={(role) =>
                           void wrap(async () => {
-                            await cloudApi.setUserRole(creds, u.id, e.target.value);
+                            await cloudApi.setUserRole(creds, u.id, role);
                             setUsers(await cloudApi.listUsers(creds));
                           }, "已更新角色")
                         }
                       >
-                        {[
-                          "owner",
-                          "admin",
-                          "it-admin",
-                          "network-admin",
-                          "billing-admin",
-                          "auditor",
-                          "member",
-                        ].map((r) => (
-                          <SelectOption key={r} value={r}>
-                            {r}
-                          </SelectOption>
-                        ))}
+                        <SelectTrigger className="min-w-[8rem]" size="sm">
+                          <SelectValue placeholder="角色" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {[
+                            "owner",
+                            "admin",
+                            "it-admin",
+                            "network-admin",
+                            "billing-admin",
+                            "auditor",
+                            "member",
+                          ].map((r) => (
+                            <SelectItem key={r} value={r}>
+                              {r}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
                       </Select>
                       <Button
                         type="button"

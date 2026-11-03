@@ -12,7 +12,13 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectOption } from "@/components/ui/select";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import type { StatusView } from "@/lib/tailscale";
 
@@ -183,13 +189,15 @@ export function FilesPage({
           </div>
           <div className="space-y-1.5">
             <Label>重名冲突策略</Label>
-            <Select
-              value={conflict}
-              onChange={(e) => setConflict(e.target.value)}
-            >
-              <SelectOption value="rename">重命名（推荐）</SelectOption>
-              <SelectOption value="overwrite">覆盖</SelectOption>
-              <SelectOption value="skip">跳过</SelectOption>
+            <Select value={conflict} onValueChange={setConflict}>
+              <SelectTrigger className="w-full">
+                <SelectValue placeholder="选择冲突策略" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="rename">重命名（推荐）</SelectItem>
+                <SelectItem value="overwrite">覆盖</SelectItem>
+                <SelectItem value="skip">跳过</SelectItem>
+              </SelectContent>
             </Select>
           </div>
           <Button
