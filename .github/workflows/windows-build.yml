@@ -15,7 +15,8 @@ concurrency:
 jobs:
   prepare:
     name: 准备版本与 Release
-    runs-on: ubuntu-latest
+    # Pin image: ubuntu-latest will migrate to 26.x; avoid surprise breakages.
+    runs-on: ubuntu-24.04
     outputs:
       release_version: ${{ steps.version.outputs.release_version }}
       desktop_version: ${{ steps.version.outputs.desktop_version }}
@@ -24,7 +25,7 @@ jobs:
 
     steps:
       - name: 检出代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: 生成版本号
         id: version
@@ -49,7 +50,7 @@ jobs:
 
       - name: 创建 Draft Release
         id: create_release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: TailCN ${{ steps.version.outputs.tag }}
@@ -71,7 +72,7 @@ jobs:
 
     steps:
       - name: 检出代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: 安装 Bun
         uses: oven-sh/setup-bun@v2
@@ -128,7 +129,7 @@ jobs:
           releaseId: ${{ needs.prepare.outputs.release_id }}
 
       - name: 上传 Artifacts（备份）
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: TailCN-windows-${{ needs.prepare.outputs.desktop_version }}
           path: |
@@ -142,7 +143,7 @@ jobs:
   publish_release:
     name: 发布 Release
     needs: [prepare, build_windows]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     if: ${{ needs.prepare.result == 'success' && needs.build_windows.result == 'success' }}
 
     steps:
@@ -158,7 +159,7 @@ jobs:
   summary:
     name: 摘要
     needs: [prepare, build_windows, publish_release]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     if: ${{ always() }}
 
     steps:
