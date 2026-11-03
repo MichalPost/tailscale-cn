@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useTheme } from "next-themes";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -19,6 +20,7 @@ import {
   setNotifyEnabled,
 } from "@/lib/desktop";
 import type { StatusView } from "@/lib/tailscale";
+import { cn } from "@/lib/utils";
 
 export function PrefsPage({
   status,
@@ -32,10 +34,12 @@ export function PrefsPage({
   onStringPref: (flag: string, value: string) => void;
 }) {
   const p = status?.prefs;
+  const { theme, setTheme } = useTheme();
   const [hostname, setHostname] = useState(p?.hostname || "");
   const [autostart, setAutostartUi] = useState(false);
   const [notify, setNotifyUi] = useState(true);
   const [updateBusy, setUpdateBusy] = useState(false);
+  const [themeMounted, setThemeMounted] = useState(false);
 
   useEffect(() => {
     setHostname(p?.hostname || "");
@@ -46,14 +50,48 @@ export function PrefsPage({
     void getNotifyEnabled().then(setNotifyUi);
   }, []);
 
+  useEffect(() => {
+    setThemeMounted(true);
+  }, []);
+
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
+    <div className="@container/prefs mx-auto max-w-3xl space-y-4">
       <header>
         <h1 className="text-xl font-semibold tracking-tight">偏好</h1>
         <p className="text-sm text-muted-foreground">
           桌面行为与组网开关。快捷键 Ctrl+Shift+T 显示/隐藏窗口
         </p>
       </header>
+
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-sm">外观</CardTitle>
+          <CardDescription>浅色 / 深色，或跟随系统</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                ["system", "跟随系统"],
+                ["light", "浅色"],
+                ["dark", "深色"],
+              ] as const
+            ).map(([value, label]) => (
+              <Button
+                key={value}
+                type="button"
+                size="sm"
+                variant={themeMounted && theme === value ? "default" : "outline"}
+                className={cn(!themeMounted && "opacity-70")}
+                disabled={!themeMounted}
+                onClick={() => setTheme(value)}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader className="pb-2">

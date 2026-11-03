@@ -18,18 +18,20 @@ export function OverviewPage({
   busy: boolean;
   error: string | null;
   kernel: KernelInfo | null;
-  onRefresh: () => void;
-  onToggle: (want: boolean) => void;
+  onRefresh: () => void | Promise<unknown>;
+  onToggle: (want: boolean) => void | Promise<unknown>;
   onEnsureKernel: () => void;
 }) {
   const sum = status?.pathSummary;
   const needKernel = !status || (kernel && !kernel.ready);
 
   return (
-    <div className="mx-auto max-w-4xl space-y-4">
-      <header>
-        <h1 className="text-xl font-semibold tracking-tight">总览</h1>
-        <p className="text-sm text-muted-foreground">
+    <div className="@container/overview mx-auto max-w-4xl space-y-4 motion-safe:animate-fade-in">
+      <header className="space-y-1">
+        <h1 className="text-xl font-semibold tracking-tight @md/overview:text-2xl">
+          总览
+        </h1>
+        <p className="text-sm text-muted-foreground text-pretty">
           看看现在连上了几台、有没有走中继、出口是谁
         </p>
       </header>
@@ -60,7 +62,7 @@ export function OverviewPage({
         </Card>
       ) : null}
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 @sm/overview:grid-cols-2 @3xl/overview:grid-cols-4">
         <Kpi label="本机 IP" value={(status?.selfIps || []).join("\n") || "—"} />
         <Kpi label="常用中继区" value={status?.selfRelay || "—"} />
         <Kpi

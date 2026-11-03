@@ -2,6 +2,7 @@
 @import "tw-animate-css";
 @import "@fontsource-variable/geist";
 
+/* Tailwind v4: class-based dark mode — https://tailwindcss.com/docs */
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
@@ -29,6 +30,39 @@
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) * 1.4);
+  --animate-fade-in: fade-in 220ms ease-out both;
+  --animate-slide-up: slide-up 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-pulse-soft: pulse-soft 2.4s ease-in-out infinite;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pulse-soft {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.72;
+  }
 }
 
 :root {
@@ -52,6 +86,7 @@
   --border: oklch(0.88 0.015 200);
   --input: oklch(0.88 0.015 200);
   --ring: oklch(0.55 0.09 195);
+  color-scheme: light;
 }
 
 .dark {
@@ -73,18 +108,65 @@
   --border: oklch(0.32 0.02 230);
   --input: oklch(0.32 0.02 230);
   --ring: oklch(0.65 0.08 195);
+  color-scheme: dark;
 }
 
 @layer base {
   * {
     @apply border-border outline-ring/50;
   }
+  html {
+    @apply scroll-smooth;
+  }
   body {
     @apply bg-background text-foreground font-sans antialiased;
     margin: 0;
     min-height: 100vh;
+    min-height: 100dvh;
   }
   #root {
     min-height: 100vh;
+    min-height: 100dvh;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@layer utilities {
+  .app-surface {
+    background:
+      radial-gradient(
+        900px 480px at 0% 0%,
+        color-mix(in oklch, var(--primary) 18%, transparent),
+        transparent 55%
+      ),
+      linear-gradient(
+        165deg,
+        var(--background),
+        color-mix(in oklch, var(--background) 88%, var(--primary))
+      );
+  }
+  .dark .app-surface {
+    background:
+      radial-gradient(
+        900px 480px at 0% 0%,
+        color-mix(in oklch, var(--primary) 22%, transparent),
+        transparent 55%
+      ),
+      linear-gradient(
+        165deg,
+        var(--background),
+        color-mix(in oklch, var(--background) 92%, var(--primary))
+      );
   }
 }

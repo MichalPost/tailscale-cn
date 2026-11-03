@@ -35,13 +35,14 @@ bun run tauri build
 
 ## 功能
 
-基于 [Tauri](https://beta.tauri.app/start/) 桌面能力：
+基于 [Tauri](https://beta.tauri.app/start/) 桌面能力，前端为 [React](https://react.dev/) 19 + [Vite](https://vite.dev/) + [Tailwind CSS](https://tailwindcss.com/docs/installation/using-vite) v4：
 
 - 系统托盘、单实例、开机自启、窗口位置记忆
 - 桌面通知、全局快捷键（Ctrl+Shift+T）、文件对话框
 - 本地设置存储、检查更新（需签名后生效）
 - 内嵌开源组网服务；总览 / 设备 / 出口 / 网络 / 偏好
 - 登录登出、文件传输、服务分享、诊断与中继
+- 浅色 / 深色主题；页面懒加载、过渡导航与乐观连接开关
 
 ## 说明
 

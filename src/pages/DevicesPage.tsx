@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState, useTransition } from "react";
 import { Copy, Loader2, Radio, Search } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -11,6 +11,7 @@ import {
   type PeerView,
   type StatusView,
 } from "@/lib/tailscale";
+import { cn } from "@/lib/utils";
 
 export function DevicesPage({
   status,
@@ -24,9 +25,11 @@ export function DevicesPage({
   onUseExit: (target: string) => void;
 }) {
   const [q, setQ] = useState("");
+  const deferredQ = useDeferredValue(q);
   const [filter, setFilter] = useState<"all" | "online" | "derp" | "direct">(
     "all",
   );
+  const [filterPending, startFilterTransition] = useTransition();
 
   const self: PeerView | null = status
     ? {
@@ -55,11 +58,13 @@ export function DevicesPage({
       if (filter === "online" && !p.online) return false;
       if (filter === "derp" && p.pathKind !== "derp") return false;
       if (filter === "direct" && p.pathKind !== "direct") return false;
-      if (!q.trim()) return true;
+      if (!deferredQ.trim()) return true;
       const hay = `${p.hostname} ${p.dnsName} ${p.ips.join(" ")}`.toLowerCase();
-      return hay.includes(q.trim().toLowerCase());
+      return hay.includes(deferredQ.trim().toLowerCase());
     });
-  }, [self, status?.peers, filter, q]);
+  }, [self, status?.peers, filter, deferredQ]);
+
+  const searching = q !== deferredQ;
 
   const copy = async (text: string) => {
     try {
@@ -71,10 +76,10 @@ export function DevicesPage({
   };
 
   return (
-    <div className="mx-auto max-w-4xl space-y-4">
-      <header>
+    <div className="@container/devices mx-auto max-w-4xl space-y-4 motion-safe:animate-fade-in">
+      <header className="space-y-1">
         <h1 className="text-xl font-semibold tracking-tight">设备</h1>
-        <p className="text-sm text-muted-foreground">
+        <p className="text-sm text-muted-foreground text-pretty">
           浏览网内设备，查看是直连还是中继，可测试连通、复制 IP
         </p>
       </header>
@@ -102,14 +107,19 @@ export function DevicesPage({
             type="button"
             size="sm"
             variant={filter === id ? "default" : "outline"}
-            onClick={() => setFilter(id)}
+            onClick={() => startFilterTransition(() => setFilter(id))}
           >
             {label}
           </Button>
         ))}
       </div>
 
-      <div className="space-y-2">
+      <div
+        className={cn(
+          "space-y-2 transition-opacity",
+          (searching || filterPending) && "opacity-70",
+        )}
+      >
         {list.length === 0 ? (
           <p className="text-sm text-muted-foreground">没有匹配的设备。</p>
         ) : (

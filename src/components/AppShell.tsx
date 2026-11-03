@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import {
   CircleUserRound,
   FolderOpen,
@@ -10,6 +11,7 @@ import {
   Settings2,
   Shield,
 } from "lucide-react";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { cn } from "@/lib/utils";
 
 export type PageId =
@@ -40,24 +42,32 @@ const NAV: Array<{ id: PageId; label: string; icon: typeof Network }> = [
 export function AppShell({
   page,
   onPage,
+  pending,
   footer,
   children,
 }: {
   page: PageId;
   onPage: (p: PageId) => void;
-  footer?: React.ReactNode;
-  children: React.ReactNode;
+  pending?: boolean;
+  footer?: ReactNode;
+  children: ReactNode;
 }) {
   return (
-    <div className="flex min-h-screen bg-[radial-gradient(900px_480px_at_0%_0%,oklch(0.94_0.035_195/0.9),transparent_55%),linear-gradient(165deg,oklch(0.985_0.008_200),oklch(0.965_0.012_210))]">
-      <aside className="flex w-56 shrink-0 flex-col border-r border-border/70 bg-card/75 px-3 py-4 backdrop-blur-md">
-        <div className="mb-5 px-2">
-          <div className="text-[1.15rem] font-semibold tracking-tight">TailCN</div>
-          <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
-            Tailscale 中文工作台
-          </p>
+    <div className="@container/app flex min-h-dvh app-surface">
+      <aside className="sticky top-0 flex h-dvh w-56 shrink-0 flex-col border-r border-border/70 bg-card/80 px-3 py-4 backdrop-blur-md supports-backdrop-filter:bg-card/70">
+        <div className="mb-5 flex items-start justify-between gap-2 px-2">
+          <div>
+            <div className="text-[1.15rem] font-semibold tracking-tight">TailCN</div>
+            <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+              Tailscale 中文工作台
+            </p>
+          </div>
+          <ThemeToggle />
         </div>
-        <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto">
+        <nav
+          className="flex flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain"
+          aria-label="主导航"
+        >
           {NAV.map((item) => {
             const Icon = item.icon;
             const active = page === item.id;
@@ -65,9 +75,10 @@ export function AppShell({
               <button
                 key={item.id}
                 type="button"
+                aria-current={active ? "page" : undefined}
                 onClick={() => onPage(item.id)}
                 className={cn(
-                  "flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm transition-colors",
+                  "flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm transition-colors motion-safe:transition-transform motion-safe:active:scale-[0.98]",
                   active
                     ? "bg-primary text-primary-foreground shadow-sm"
                     : "text-foreground/90 hover:bg-muted",
@@ -86,7 +97,17 @@ export function AppShell({
           </p>
         </div>
       </aside>
-      <main className="min-w-0 flex-1 overflow-auto p-5 md:p-6">{children}</main>
+      <main
+        className={cn(
+          "min-w-0 flex-1 overflow-auto p-5 @md/app:p-6 @3xl/app:p-8",
+          pending && "opacity-80 transition-opacity",
+        )}
+        aria-busy={pending || undefined}
+      >
+        <div key={page} className="motion-safe:animate-slide-up">
+          {children}
+        </div>
+      </main>
     </div>
   );
 }
