@@ -11,6 +11,7 @@ import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { toast } from "sonner";
 import { AppShell, type PageId } from "@/components/AppShell";
+import { ErrorReportCard } from "@/components/ErrorReportCard";
 import { KernelBanner } from "@/components/KernelBanner";
 import { PageFallback } from "@/components/PageFallback";
 import { Toaster } from "@/components/ui/sonner";
@@ -86,8 +87,19 @@ export default function App() {
   const [kernel, setKernel] = useState<KernelInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorTitle, setErrorTitle] = useState("出错了");
+  const [errorAction, setErrorAction] = useState<string>("—");
   const lastBackend = useRef<string | null>(null);
   const expiryNotified = useRef(false);
+
+  const reportError = useCallback(
+    (message: string, opts?: { title?: string; action?: string }) => {
+      setError(message);
+      setErrorTitle(opts?.title || "出错了");
+      setErrorAction(opts?.action || "—");
+    },
+    [],
+  );
 
   const goPage = useCallback((next: PageId) => {
     startNavTransition(() => {
@@ -125,7 +137,8 @@ export default function App() {
       }
       setStatus(next);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const msg = e instanceof Error ? e.message : String(e);
+      reportError(msg, { title: "无法读取组网状态", action: "刷新状态" });
       setStatus(null);
       try {
         setKernel(await tsApi.kernelInfo());
@@ -135,7 +148,7 @@ export default function App() {
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [reportError]);
 
   useEffect(() => {
     let cancelled = false;
@@ -172,8 +185,13 @@ export default function App() {
     };
   }, [goPage, refresh]);
 
-  const wrap = async (fn: () => Promise<unknown>, ok?: string) => {
+  const wrap = async (
+    fn: () => Promise<unknown>,
+    ok?: string,
+    actionLabel?: string,
+  ) => {
     setBusy(true);
+    setError(null);
     try {
       const out = await fn();
       if (ok) toast.success(ok);
@@ -183,7 +201,12 @@ export default function App() {
       await refresh();
       return out;
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      const msg = e instanceof Error ? e.message : String(e);
+      reportError(msg, {
+        title: actionLabel ? `${actionLabel}失败` : "操作失败",
+        action: actionLabel || ok || page,
+      });
+      toast.error(msg.slice(0, 160));
       throw e;
     } finally {
       setBusy(false);
@@ -223,16 +246,27 @@ export default function App() {
           ) : null
         }
       >
+        {error ? (
+          <ErrorReportCard
+            title={errorTitle}
+            message={error}
+            page={page}
+            action={errorAction}
+            kernel={kernel}
+            status={status}
+            onDismiss={() => setError(null)}
+          />
+        ) : null}
         <KernelBanner
           status={status}
           kernel={kernel}
-          error={error}
+          error={null}
           busy={busy}
           onStartKernel={() =>
-            void wrap(() => tsApi.ensureKernel(), "组网服务已启动")
+            void wrap(() => tsApi.ensureKernel(), "组网服务已启动", "启动组网服务")
           }
           onStopKernel={() =>
-            void wrap(() => tsApi.stopKernel(), "组网服务已停止")
+            void wrap(() => tsApi.stopKernel(), "组网服务已停止", "停止组网服务")
           }
         />
         <Suspense fallback={<PageFallback />}>
