@@ -43,16 +43,14 @@ export function FilesPage({
       <header>
         <h1 className="text-xl font-semibold tracking-tight">文件传输</h1>
         <p className="text-sm text-muted-foreground">
-          Taildrop：发送到网内设备，或从收件箱取回文件
+          把文件发到网内设备，或把别人发来的文件取到本地
         </p>
       </header>
 
       <Card>
         <CardHeader className="pb-2">
           <CardTitle className="text-sm">发送文件</CardTitle>
-          <CardDescription>
-            等价于 <code className="font-mono text-[11px]">tailscale file cp</code>
-          </CardDescription>
+          <CardDescription>选择目标设备和本地文件路径</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="space-y-1.5">
@@ -60,7 +58,7 @@ export function FilesPage({
             <Input
               value={target}
               onChange={(e) => setTarget(e.target.value)}
-              placeholder="hostname 或 MagicDNS 名"
+              placeholder="设备名称，例如 my-pc"
             />
             <div className="flex flex-wrap gap-1.5">
               {(status?.peers || [])
@@ -128,10 +126,7 @@ export function FilesPage({
       <Card>
         <CardHeader className="pb-2">
           <CardTitle className="text-sm">接收文件</CardTitle>
-          <CardDescription>
-            从 Taildrop 收件箱取出到本地目录（
-            <code className="font-mono text-[11px]">tailscale file get</code>）
-          </CardDescription>
+          <CardDescription>把收件箱里的文件保存到指定文件夹</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="space-y-1.5">

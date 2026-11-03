@@ -33,7 +33,7 @@ export function ExitPage({
       <header>
         <h1 className="text-xl font-semibold tracking-tight">出口节点</h1>
         <p className="text-sm text-muted-foreground">
-          把流量经指定节点出公网；无候选时需在对端开启 advertise-exit-node
+          选择一台设备当出口，让本机上网流量从那里出去
         </p>
       </header>
 
@@ -81,18 +81,12 @@ export function ExitPage({
       <Card>
         <CardHeader className="pb-2">
           <CardTitle className="text-sm">可选节点</CardTitle>
-          <CardDescription>
-            来自 status 中 ExitNodeOption=true 的 peer
-          </CardDescription>
+          <CardDescription>网内已开放出口能力的设备</CardDescription>
         </CardHeader>
         <CardContent className="space-y-2">
           {candidates.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              暂无可用出口节点。可在 Linux 对端执行{" "}
-              <code className="font-mono text-xs">
-                tailscale set --advertise-exit-node
-              </code>{" "}
-              并在 ACL 中允许。
+              暂时没有可用出口。请先在另一台设备上开启「广告为出口节点」，并在管理后台允许使用。
             </p>
           ) : (
             candidates.map((p) => (

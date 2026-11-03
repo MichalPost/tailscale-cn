@@ -75,7 +75,7 @@ export function DevicesPage({
       <header>
         <h1 className="text-xl font-semibold tracking-tight">设备</h1>
         <p className="text-sm text-muted-foreground">
-          相对本机的路径：直连 / DERP / Peer Relay；可 Ping、复制 IP、设为出口
+          浏览网内设备，查看是直连还是中继，可测试连通、复制 IP
         </p>
       </header>
 
@@ -84,7 +84,7 @@ export function DevicesPage({
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             className="pl-8"
-            placeholder="搜主机名 / DNS / IP"
+            placeholder="搜索设备名或 IP"
             value={q}
             onChange={(e) => setQ(e.target.value)}
           />
@@ -94,7 +94,7 @@ export function DevicesPage({
             ["all", "全部"],
             ["online", "在线"],
             ["direct", "直连"],
-            ["derp", "DERP"],
+            ["derp", "中继"],
           ] as const
         ).map(([id, label]) => (
           <Button
@@ -145,7 +145,7 @@ export function DevicesPage({
                   <p className="text-[11px] text-muted-foreground">
                     {(p.ips || []).join(" · ") || "无地址"}
                     {p.curAddr ? ` · via ${p.curAddr}` : ""}
-                    {p.relay ? ` · DERP ${p.relay}` : ""}
+                    {p.relay ? ` · 中继 ${p.relay}` : ""}
                     {p.pathKind !== "self"
                       ? ` · ↓${formatBytes(p.rxBytes)} ↑${formatBytes(p.txBytes)}`
                       : ""}

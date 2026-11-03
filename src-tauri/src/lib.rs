@@ -145,13 +145,13 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let devices = MenuItem::with_id(app, "nav_devices", "网络设备", true, None::<&str>)?;
     let exit_nodes = MenuItem::with_id(app, "nav_exit", "出口节点", true, None::<&str>)?;
     let prefs = MenuItem::with_id(app, "nav_prefs", "偏好设置", true, None::<&str>)?;
-    let files = MenuItem::with_id(app, "nav_files", "文件传输 (Taildrop)", true, None::<&str>)?;
-    let serve = MenuItem::with_id(app, "nav_serve", "Serve / Funnel", true, None::<&str>)?;
+    let files = MenuItem::with_id(app, "nav_files", "文件传输", true, None::<&str>)?;
+    let serve = MenuItem::with_id(app, "nav_serve", "服务分享", true, None::<&str>)?;
     let sep3 = PredefinedMenuItem::separator(app)?;
-    let about = MenuItem::with_id(app, "nav_about", "关于 TailCN", true, None::<&str>)?;
+    let about = MenuItem::with_id(app, "nav_about", "关于", true, None::<&str>)?;
     let admin = MenuItem::with_id(app, "admin", "打开管理后台…", true, None::<&str>)?;
     let sep4 = PredefinedMenuItem::separator(app)?;
-    let quit = MenuItem::with_id(app, "quit", "退出 TailCN", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
 
     Menu::with_items(
         app,

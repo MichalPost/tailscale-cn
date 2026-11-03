@@ -89,13 +89,13 @@ export function pathKindLabel(kind?: string) {
     case "self":
       return "本机";
     case "direct":
-      return "直连 P2P";
+      return "直连";
     case "derp":
-      return "DERP 中继";
+      return "中继";
     case "peer-relay":
-      return "Peer Relay";
+      return "节点中继";
     case "idle":
-      return "未建链";
+      return "空闲";
     case "offline":
       return "离线";
     default:

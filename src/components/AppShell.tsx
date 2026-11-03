@@ -31,8 +31,8 @@ const NAV: Array<{ id: PageId; label: string; icon: typeof Network }> = [
   { id: "network", label: "网络", icon: Route },
   { id: "prefs", label: "偏好", icon: Settings2 },
   { id: "files", label: "文件传输", icon: FolderOpen },
-  { id: "serve", label: "Serve / Funnel", icon: Server },
-  { id: "tools", label: "诊断 / 中继", icon: RadioTower },
+  { id: "serve", label: "服务分享", icon: Server },
+  { id: "tools", label: "诊断与中继", icon: RadioTower },
   { id: "account", label: "账号", icon: CircleUserRound },
   { id: "about", label: "关于", icon: Info },
 ];
@@ -82,7 +82,7 @@ export function AppShell({
         <div className="mt-3 space-y-2 border-t border-border/60 px-2 pt-3">
           {footer}
           <p className="text-[10px] leading-relaxed text-muted-foreground">
-            官方内核 + 开源中文壳 · 关窗缩到托盘
+            关闭窗口后仍在托盘运行
           </p>
         </div>
       </aside>

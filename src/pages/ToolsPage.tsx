@@ -32,22 +32,22 @@ export function ToolsPage({
   return (
     <div className="mx-auto max-w-3xl space-y-4">
       <header>
-        <h1 className="text-xl font-semibold tracking-tight">诊断 / Peer Relay</h1>
+        <h1 className="text-xl font-semibold tracking-tight">诊断与中继</h1>
         <p className="text-sm text-muted-foreground">
-          网络体检与本机中继服务端口（relay-server-port）
+          检查本机网络情况，或让本机帮别人中转连接
         </p>
       </header>
 
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-sm">本机作 Peer Relay</CardTitle>
+          <CardTitle className="text-sm">本机提供中继</CardTitle>
           <CardDescription>
-            设置 UDP 端口后，本机可为尾网内其他节点提供中继；留空并保存即关闭
+            设置端口后，其他设备可以经本机中转；清空并保存即可关闭
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="space-y-1.5">
-            <Label>Relay 服务端口</Label>
+            <Label>中继端口</Label>
             <div className="flex flex-wrap gap-2">
               <Input
                 className="max-w-[180px]"
@@ -61,7 +61,7 @@ export function ToolsPage({
                 disabled={busy}
                 onClick={() => onStringPref("relay-server-port", port.trim())}
               >
-                保存端口
+                保存
               </Button>
               <Button
                 type="button"
@@ -73,16 +73,16 @@ export function ToolsPage({
                   onStringPref("relay-server-port", "");
                 }}
               >
-                关闭中继服务
+                关闭
               </Button>
             </div>
             <p className="text-[11px] text-muted-foreground">
-              当前 prefs：{status?.prefs.relayServerPort || "未启用"}
+              当前：{status?.prefs.relayServerPort || "未启用"}
             </p>
           </div>
           <div className="rounded-lg border border-border px-3 py-2 text-sm">
             <div className="mb-1 text-[11px] text-muted-foreground">
-              当前走 Peer Relay 的会话
+              正在经节点中继的设备
             </div>
             {peersRelay.length === 0 ? (
               <p className="text-muted-foreground">暂无</p>
@@ -90,7 +90,7 @@ export function ToolsPage({
               <ul className="space-y-1 font-mono text-xs">
                 {peersRelay.map((p) => (
                   <li key={p.id}>
-                    {p.hostname} · {p.peerRelay || "relay"}
+                    {p.hostname} · {p.peerRelay || "中继"}
                   </li>
                 ))}
               </ul>
@@ -101,8 +101,10 @@ export function ToolsPage({
 
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-sm">App Connector</CardTitle>
-          <CardDescription>广告本机为域名流量连接器（需 ACL）</CardDescription>
+          <CardTitle className="text-sm">应用连接器</CardTitle>
+          <CardDescription>
+            让本机为特定网站流量提供接入（需管理后台配置）
+          </CardDescription>
         </CardHeader>
         <CardContent>
           <Button
@@ -114,7 +116,7 @@ export function ToolsPage({
               onPref("advertise-connector", !status?.prefs.advertiseConnector)
             }
           >
-            {status?.prefs.advertiseConnector ? "已开启 · 点击关闭" : "开启 advertise-connector"}
+            {status?.prefs.advertiseConnector ? "已开启 · 点击关闭" : "开启"}
           </Button>
         </CardContent>
       </Card>
@@ -122,7 +124,7 @@ export function ToolsPage({
       <Card>
         <CardHeader className="pb-2">
           <CardTitle className="text-sm">网络体检</CardTitle>
-          <CardDescription>tailscale netcheck</CardDescription>
+          <CardDescription>检测本机到各中继区的连通情况</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
           <Button
@@ -136,7 +138,7 @@ export function ToolsPage({
             }
           >
             {busy ? <Loader2 className="animate-spin" /> : <Radar />}
-            运行 Netcheck
+            开始检测
           </Button>
           {report ? (
             <pre className="max-h-80 overflow-auto rounded-lg border border-border bg-muted/40 p-3 font-mono text-[11px] whitespace-pre-wrap">

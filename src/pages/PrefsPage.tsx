@@ -34,9 +34,7 @@ export function PrefsPage({
     <div className="mx-auto max-w-3xl space-y-4">
       <header>
         <h1 className="text-xl font-semibold tracking-tight">偏好</h1>
-        <p className="text-sm text-muted-foreground">
-          SSH、出口广告、主机名与自动更新相关开关
-        </p>
+        <p className="text-sm text-muted-foreground">SSH、出口分享、主机名和更新选项</p>
       </header>
 
       <Card>
@@ -45,22 +43,22 @@ export function PrefsPage({
         </CardHeader>
         <CardContent className="space-y-2">
           <Row
-            label="启用 Tailscale SSH"
-            desc="ssh / RunSSH"
+            label="启用 SSH"
+            desc="允许组网内设备用 SSH 连到本机"
             checked={!!p?.runSsh}
             disabled={busy}
             onChange={(v) => onPref("ssh", v)}
           />
           <Row
-            label="广告为本机出口节点"
-            desc="advertise-exit-node（需 ACL 允许）"
+            label="分享为本机出口"
+            desc="让别人可以把流量从你这台机器出去（需管理后台允许）"
             checked={!!p?.advertiseExitNode}
             disabled={busy}
             onChange={(v) => onPref("advertise-exit-node", v)}
           />
           <Row
-            label="暴露 Web 管理页（5252）"
-            desc="webclient"
+            label="开启简易网页管理"
+            desc="在组网内用浏览器打开本机管理页"
             checked={!!p?.webclient}
             disabled={busy}
             onChange={(v) => onPref("webclient", v)}
@@ -71,7 +69,7 @@ export function PrefsPage({
       <Card>
         <CardHeader className="pb-2">
           <CardTitle className="text-sm">主机名</CardTitle>
-          <CardDescription>覆盖系统主机名（MagicDNS 短名）</CardDescription>
+          <CardDescription>在组网里显示的名字</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap gap-2">
           <Input
@@ -86,7 +84,7 @@ export function PrefsPage({
             disabled={busy}
             onClick={() => onStringPref("hostname", hostname.trim())}
           >
-            保存主机名
+            保存
           </Button>
         </CardContent>
       </Card>
@@ -94,27 +92,22 @@ export function PrefsPage({
       <Card>
         <CardHeader className="pb-2">
           <CardTitle className="text-sm">自动更新</CardTitle>
-          <CardDescription>对应 update-check / auto-update</CardDescription>
         </CardHeader>
         <CardContent className="space-y-2">
           <Row
-            label="检查更新通知"
-            desc="update-check"
+            label="检查更新"
+            desc="有新版本时提醒"
             checked={!!p?.autoUpdateCheck}
             disabled={busy}
             onChange={(v) => onPref("update-check", v)}
           />
           <Row
-            label="自动应用更新"
-            desc="auto-update"
+            label="自动安装更新"
+            desc="发现新版本后自动更新"
             checked={!!p?.autoUpdateApply}
             disabled={busy}
             onChange={(v) => onPref("auto-update", v)}
           />
-          <div className="grid gap-2 pt-1 text-sm sm:grid-cols-2">
-            <Meta label="WantRunning" value={p?.wantRunning ? "是" : "否"} />
-            <Meta label="控制面" value={p?.controlUrl || "—"} />
-          </div>
         </CardContent>
       </Card>
     </div>
@@ -141,15 +134,6 @@ function Row({
         <p className="text-[11px] text-muted-foreground">{desc}</p>
       </div>
       <Switch checked={checked} disabled={disabled} onCheckedChange={onChange} />
-    </div>
-  );
-}
-
-function Meta({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-lg border border-border/80 px-3 py-2">
-      <div className="text-[11px] text-muted-foreground">{label}</div>
-      <div className="truncate text-sm font-medium">{value}</div>
     </div>
   );
 }

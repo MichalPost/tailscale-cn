@@ -42,7 +42,7 @@ export function ConclusionStrip({
                   : "tabular-nums text-muted-foreground"
               }
             >
-              {derp} 条走 DERP
+              {derp} 条走中继
             </span>
             <span className="text-muted-foreground">·</span>
             <span className="text-muted-foreground">
@@ -56,7 +56,7 @@ export function ConclusionStrip({
           </div>
           <p className="text-[11px] text-muted-foreground">
             {status
-              ? `${status.selfHost || "本机"} · ${status.selfDns || "—"} · 数据源 ${status.source}`
+              ? `${status.selfHost || "本机"} · ${status.selfDns || "—"}`
               : "尚未读取本机状态"}
           </p>
         </div>

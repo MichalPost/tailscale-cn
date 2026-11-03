@@ -34,33 +34,32 @@ export function NetworkPage({
       <header>
         <h1 className="text-xl font-semibold tracking-tight">网络</h1>
         <p className="text-sm text-muted-foreground">
-          DNS、子网路由与入站防护（写入真实 prefs）
+          DNS、子网共享，以及是否拒绝外来连接
         </p>
       </header>
 
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-sm">路由与 DNS</CardTitle>
-          <CardDescription>对应 tailscale set 常用网络标志</CardDescription>
+          <CardTitle className="text-sm">常用开关</CardTitle>
         </CardHeader>
         <CardContent className="space-y-2">
           <Row
             label="使用 Tailscale DNS"
-            desc="accept-dns / CorpDNS"
+            desc="用组网内的域名解析"
             checked={!!prefs?.corpDns}
             disabled={busy}
             onChange={(v) => onPref("accept-dns", v)}
           />
           <Row
             label="接受子网路由"
-            desc="accept-routes / RouteAll"
+            desc="访问别人分享出来的局域网网段"
             checked={!!prefs?.routeAll}
             disabled={busy}
             onChange={(v) => onPref("accept-routes", v)}
           />
           <Row
-            label="Shields Up（拒绝非 Tailscale 入站）"
-            desc="shields-up"
+            label="增强防护"
+            desc="只允许组网内的入站连接"
             checked={!!prefs?.shieldsUp}
             disabled={busy}
             onChange={(v) => onPref("shields-up", v)}
@@ -70,9 +69,9 @@ export function NetworkPage({
 
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-sm">本机宣告路由</CardTitle>
+          <CardTitle className="text-sm">分享本机子网</CardTitle>
           <CardDescription>
-            逗号分隔 CIDR，例如 192.168.1.0/24；清空保存即停止宣告
+            填写要分享的网段，逗号分隔，例如 192.168.1.0/24；清空后保存即停止分享
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
@@ -97,7 +96,7 @@ export function NetworkPage({
               )
             }
           >
-            保存宣告路由
+            保存
           </Button>
         </CardContent>
       </Card>

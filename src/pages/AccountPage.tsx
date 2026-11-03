@@ -30,7 +30,7 @@ export function AccountPage({
       <header>
         <h1 className="text-xl font-semibold tracking-tight">账号</h1>
         <p className="text-sm text-muted-foreground">
-          本机登录身份；登录会调用官方浏览器流程
+          查看当前登录账号，或重新登录、打开管理后台
         </p>
       </header>
 

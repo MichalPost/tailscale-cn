@@ -44,9 +44,9 @@ export function ServePage({
     <div className="mx-auto max-w-3xl space-y-4">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight">Serve / Funnel</h1>
+          <h1 className="text-xl font-semibold tracking-tight">服务分享</h1>
           <p className="text-sm text-muted-foreground">
-            把本机端口暴露给尾网（Serve）或公网（Funnel）
+            把本机网站或服务分享给组网内，或进一步开放到公网
           </p>
         </div>
         <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void load()}>
@@ -64,7 +64,7 @@ export function ServePage({
       <Card>
         <CardHeader className="pb-2">
           <CardTitle className="text-sm">当前映射</CardTitle>
-          <CardDescription>来自 tailscale serve status --json</CardDescription>
+          <CardDescription>当前已发布的地址</CardDescription>
         </CardHeader>
         <CardContent>
           <pre className="max-h-48 overflow-auto rounded-lg border border-border bg-muted/40 p-3 font-mono text-[11px] whitespace-pre-wrap">
@@ -92,7 +92,7 @@ export function ServePage({
               disabled={busy}
               onClick={() => onSet(target, false)}
             >
-              启用 Serve（仅尾网）
+              分享到组网内
             </Button>
             <Button
               type="button"
@@ -101,7 +101,7 @@ export function ServePage({
               disabled={busy}
               onClick={() => onSet(target, true)}
             >
-              启用 Funnel（公网）
+              开放到公网
             </Button>
             <Button
               type="button"
@@ -111,7 +111,7 @@ export function ServePage({
               onClick={() => onReset(false)}
             >
               <Trash2 />
-              重置 Serve
+              清除组网分享
             </Button>
             <Button
               type="button"
@@ -121,11 +121,11 @@ export function ServePage({
               onClick={() => onReset(true)}
             >
               <Trash2 />
-              重置 Funnel
+              清除公网开放
             </Button>
           </div>
           <p className="text-[11px] text-muted-foreground">
-            Funnel 需在管理后台开启，并满足 HTTPS / ACL 要求。命令在后台运行（--bg）。
+            开放到公网前，请先在管理后台开启 Funnel。分享仅组网内则选 Serve 即可。
           </p>
         </CardContent>
       </Card>
