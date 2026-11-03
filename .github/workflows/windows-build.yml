@@ -1,77 +1,136 @@
-name: Windows Build
+name: 构建并发布 Windows
 
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-windows-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  build-windows:
-    name: Build TailCN (Windows x64)
-    runs-on: windows-latest
+  prepare:
+    name: 准备版本与 Release
+    runs-on: ubuntu-latest
+    outputs:
+      release_version: ${{ steps.version.outputs.release_version }}
+      desktop_version: ${{ steps.version.outputs.desktop_version }}
+      tag: ${{ steps.version.outputs.tag }}
+      release_id: ${{ steps.create_release.outputs.id }}
+
     steps:
-      - name: Checkout
+      - name: 检出代码
         uses: actions/checkout@v4
 
-      - name: Setup Bun
+      - name: 生成版本号
+        id: version
+        run: |
+          RELEASE_MONTH_DAY=$(date +'%Y.%-m%d')
+          DESKTOP_YEAR=$(date +'%y')
+          DESKTOP_MONTH=$(date +'%-m')
+          RELEASE_VERSION="${RELEASE_MONTH_DAY}.${GITHUB_RUN_NUMBER}"
+          DESKTOP_VERSION="${DESKTOP_YEAR}.${DESKTOP_MONTH}.${GITHUB_RUN_NUMBER}"
+          TAG="v${RELEASE_VERSION}"
+          echo "release_version=$RELEASE_VERSION" >> "$GITHUB_OUTPUT"
+          echo "desktop_version=$DESKTOP_VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Release=$RELEASE_VERSION Desktop=$DESKTOP_VERSION Tag=$TAG"
+
+      - name: 创建 Git tag
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag "${{ steps.version.outputs.tag }}" 2>/dev/null || echo "Tag already exists, skipping"
+          git push origin "${{ steps.version.outputs.tag }}" 2>/dev/null || echo "Tag already on remote, skipping"
+
+      - name: 创建 Draft Release
+        id: create_release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: TailCN ${{ steps.version.outputs.tag }}
+          body: |
+            自动构建版本 `${{ steps.version.outputs.tag }}`
+
+            - 桌面版本号：`${{ steps.version.outputs.desktop_version }}`
+            - 提交：`${{ github.sha }}`
+            - 产物：Windows NSIS (`.exe`) / MSI
+
+            > 未代码签名。SmartScreen 可能拦截：更多信息 → 仍要运行。
+          draft: true
+          prerelease: false
+
+  build_windows:
+    name: 构建 Windows
+    needs: prepare
+    runs-on: windows-latest
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Bun
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
 
-      - name: Setup Rust
+      - name: 安装 Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
 
-      - name: Rust cache
+      - name: Rust 缓存
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
 
-      - name: Install frontend dependencies
+      - name: 注入版本号
+        shell: bash
+        run: |
+          DESKTOP_VERSION="${{ needs.prepare.outputs.desktop_version }}"
+          echo "VERSION=$DESKTOP_VERSION" >> "$GITHUB_ENV"
+          VERSION="$DESKTOP_VERSION" node -e "
+            const fs = require('fs');
+            const v = process.env.VERSION;
+            for (const conf of ['src-tauri/tauri.conf.json', 'package.json']) {
+              const j = JSON.parse(fs.readFileSync(conf, 'utf8'));
+              j.version = v;
+              fs.writeFileSync(conf, JSON.stringify(j, null, 2) + '\n');
+            }
+            const cargo = 'src-tauri/Cargo.toml';
+            fs.writeFileSync(
+              cargo,
+              fs.readFileSync(cargo, 'utf8').replace(/^version = \"[^\"]*\"/m, 'version = \"' + v + '\"')
+            );
+            console.log('Injected version', v);
+          "
+
+      - name: 安装前端依赖
         run: bun install --frozen-lockfile
 
-      # 普通 push / 手动触发：只构建，产物进 Artifacts
-      - name: Build Tauri (artifact only)
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+      - name: 构建 Tauri 并上传到 Release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CI: true
+          # 可选：仓库 Secrets 配好后自动签名；未配置则跳过签名
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tauriScript: bunx tauri
           args: --target x86_64-pc-windows-msvc
+          tagName: ${{ needs.prepare.outputs.tag }}
+          releaseName: TailCN ${{ needs.prepare.outputs.tag }}
+          releaseId: ${{ needs.prepare.outputs.release_id }}
 
-      # 打 v* tag：构建并挂到 Draft Release
-      - name: Build Tauri (release)
-        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CI: true
-        with:
-          tauriScript: bunx tauri
-          args: --target x86_64-pc-windows-msvc
-          tagName: ${{ github.ref_name }}
-          releaseName: TailCN ${{ github.ref_name }}
-          releaseBody: |
-            TailCN Windows 安装包（未代码签名）。
-
-            - NSIS：`.exe`
-            - MSI：`.msi`
-
-            SmartScreen 可能拦截：更多信息 → 仍要运行。
-          releaseDraft: true
-          prerelease: false
-
-      - name: Upload Windows artifacts
+      - name: 上传 Artifacts（备份）
         uses: actions/upload-artifact@v4
         with:
-          name: TailCN-windows-x64
+          name: TailCN-windows-${{ needs.prepare.outputs.desktop_version }}
           path: |
             src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
             src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi
@@ -79,3 +138,38 @@ jobs:
             src-tauri/target/release/bundle/msi/*.msi
           if-no-files-found: warn
           retention-days: 30
+
+  publish_release:
+    name: 发布 Release
+    needs: [prepare, build_windows]
+    runs-on: ubuntu-latest
+    if: ${{ needs.prepare.result == 'success' && needs.build_windows.result == 'success' }}
+
+    steps:
+      - name: 将 Draft 转为正式 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release edit "${{ needs.prepare.outputs.tag }}" \
+            --repo "${{ github.repository }}" \
+            --draft=false \
+            --latest
+
+  summary:
+    name: 摘要
+    needs: [prepare, build_windows, publish_release]
+    runs-on: ubuntu-latest
+    if: ${{ always() }}
+
+    steps:
+      - name: 输出发布摘要
+        run: |
+          {
+            echo "## TailCN Windows Release"
+            echo
+            echo "- Tag: \`${{ needs.prepare.outputs.tag }}\`"
+            echo "- 桌面版本: \`${{ needs.prepare.outputs.desktop_version }}\`"
+            echo "- Release: https://github.com/${{ github.repository }}/releases/tag/${{ needs.prepare.outputs.tag }}"
+            echo "- Windows 构建: \`${{ needs.build_windows.result }}\`"
+            echo "- 发布: \`${{ needs.publish_release.result }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

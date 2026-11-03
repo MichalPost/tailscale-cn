@@ -34,10 +34,13 @@ bun run tauri build
 
 ### GitHub Actions 打包
 
-推到 `main`、打 `v*` tag，或在 Actions 里手动跑 **Windows Build**，会在 `windows-latest` 上产出 NSIS `.exe` / MSI。
+推到 `main` 或在 Actions 里手动跑 **构建并发布 Windows**：
 
-- 普通 push / `workflow_dispatch`：Artifacts 里下载 `TailCN-windows-x64`
-- 推送 `v0.1.0` 这类 tag：额外创建 Draft Release
+1. 自动生成版本号 / tag（如 `v2026.1103.12`）并创建 Draft Release  
+2. 在 `windows-latest` 注入版本、构建 NSIS `.exe` / MSI，上传到同一 Release  
+3. 构建成功后自动发布（`--latest`）
+
+产物也可在该次 Run 的 Artifacts 里下载。可选 Secrets：`TAURI_SIGNING_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`（未配置则不签名）。
 
 ## 功能（MVP）
 
