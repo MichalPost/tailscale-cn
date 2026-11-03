@@ -40,6 +40,9 @@ const ServePage = lazy(() =>
 const ToolsPage = lazy(() =>
   import("@/pages/ToolsPage").then((m) => ({ default: m.ToolsPage })),
 );
+const CloudPage = lazy(() =>
+  import("@/pages/CloudPage").then((m) => ({ default: m.CloudPage })),
+);
 const AccountPage = lazy(() =>
   import("@/pages/AccountPage").then((m) => ({ default: m.AccountPage })),
 );
@@ -56,6 +59,7 @@ const PAGE_IDS: PageId[] = [
   "files",
   "serve",
   "tools",
+  "cloud",
   "account",
   "about",
 ];
@@ -296,6 +300,7 @@ export default function App() {
               }}
             />
           ) : null}
+          {page === "cloud" ? <CloudPage /> : null}
           {page === "account" ? (
             <AccountPage
               status={status}
@@ -309,6 +314,7 @@ export default function App() {
                   toast.error(e instanceof Error ? e.message : String(e)),
                 );
               }}
+              onOpenCloud={() => goPage("cloud")}
             />
           ) : null}
           {page === "about" ? <AboutPage status={status} kernel={kernel} /> : null}

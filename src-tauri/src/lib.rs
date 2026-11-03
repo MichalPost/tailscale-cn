@@ -1,3 +1,4 @@
+mod api;
 mod tailscale;
 
 use tauri::{
@@ -108,6 +109,165 @@ fn ts_ensure_kernel() -> Result<String, String> {
     tailscale::ensure_kernel()
 }
 
+#[tauri::command]
+async fn api_test(token: String, tailnet: String) -> Result<String, String> {
+    api::test_token(token, tailnet).await
+}
+
+#[tauri::command]
+async fn api_list_devices(
+    token: String,
+    tailnet: String,
+) -> Result<Vec<api::ApiDevice>, String> {
+    api::list_devices(token, tailnet).await
+}
+
+#[tauri::command]
+async fn api_delete_device(token: String, device_id: String) -> Result<(), String> {
+    api::delete_device(token, device_id).await
+}
+
+#[tauri::command]
+async fn api_authorize_device(
+    token: String,
+    device_id: String,
+    authorized: bool,
+) -> Result<(), String> {
+    api::authorize_device(token, device_id, authorized).await
+}
+
+#[tauri::command]
+async fn api_set_device_name(
+    token: String,
+    device_id: String,
+    name: String,
+) -> Result<(), String> {
+    api::set_device_name(token, device_id, name).await
+}
+
+#[tauri::command]
+async fn api_set_device_tags(
+    token: String,
+    device_id: String,
+    tags: Vec<String>,
+) -> Result<(), String> {
+    api::set_device_tags(token, device_id, tags).await
+}
+
+#[tauri::command]
+async fn api_expire_device(token: String, device_id: String) -> Result<(), String> {
+    api::expire_device(token, device_id).await
+}
+
+#[tauri::command]
+async fn api_set_device_key_expiry(
+    token: String,
+    device_id: String,
+    key_expiry_disabled: bool,
+) -> Result<(), String> {
+    api::set_device_key_expiry(token, device_id, key_expiry_disabled).await
+}
+
+#[tauri::command]
+async fn api_set_device_routes(
+    token: String,
+    device_id: String,
+    routes: Vec<String>,
+) -> Result<serde_json::Value, String> {
+    api::set_device_routes(token, device_id, routes).await
+}
+
+#[tauri::command]
+async fn api_get_dns(token: String, tailnet: String) -> Result<api::DnsView, String> {
+    api::get_dns(token, tailnet).await
+}
+
+#[tauri::command]
+async fn api_set_dns_nameservers(
+    token: String,
+    tailnet: String,
+    nameservers: Vec<String>,
+) -> Result<api::DnsView, String> {
+    api::set_dns_nameservers(token, tailnet, nameservers).await
+}
+
+#[tauri::command]
+async fn api_set_magic_dns(
+    token: String,
+    tailnet: String,
+    magic_dns: bool,
+) -> Result<api::DnsView, String> {
+    api::set_magic_dns(token, tailnet, magic_dns).await
+}
+
+#[tauri::command]
+async fn api_set_dns_search_paths(
+    token: String,
+    tailnet: String,
+    search_paths: Vec<String>,
+) -> Result<api::DnsView, String> {
+    api::set_dns_search_paths(token, tailnet, search_paths).await
+}
+
+#[tauri::command]
+async fn api_get_acl(
+    token: String,
+    tailnet: String,
+) -> Result<(String, Option<String>), String> {
+    api::get_acl(token, tailnet).await
+}
+
+#[tauri::command]
+async fn api_set_acl(
+    token: String,
+    tailnet: String,
+    acl: String,
+    etag: Option<String>,
+) -> Result<(String, Option<String>), String> {
+    api::set_acl(token, tailnet, acl, etag).await
+}
+
+#[tauri::command]
+async fn api_list_users(token: String, tailnet: String) -> Result<Vec<api::ApiUser>, String> {
+    api::list_users(token, tailnet).await
+}
+
+#[tauri::command]
+async fn api_list_keys(token: String, tailnet: String) -> Result<Vec<api::ApiKeyInfo>, String> {
+    api::list_keys(token, tailnet).await
+}
+
+#[tauri::command]
+async fn api_create_auth_key(
+    token: String,
+    tailnet: String,
+    req: api::CreateAuthKeyRequest,
+) -> Result<api::ApiKeyInfo, String> {
+    api::create_auth_key(token, tailnet, req).await
+}
+
+#[tauri::command]
+async fn api_delete_key(token: String, tailnet: String, key_id: String) -> Result<(), String> {
+    api::delete_key(token, tailnet, key_id).await
+}
+
+#[tauri::command]
+async fn api_get_settings(
+    token: String,
+    tailnet: String,
+) -> Result<api::TailnetSettingsView, String> {
+    api::get_settings(token, tailnet).await
+}
+
+#[tauri::command]
+async fn api_patch_settings(
+    token: String,
+    tailnet: String,
+    patch: serde_json::Value,
+) -> Result<api::TailnetSettingsView, String> {
+    api::patch_settings(token, tailnet, patch).await
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
@@ -169,8 +329,9 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let files = MenuItem::with_id(app, "nav_files", "文件传输", true, None::<&str>)?;
     let serve = MenuItem::with_id(app, "nav_serve", "服务分享", true, None::<&str>)?;
     let sep3 = PredefinedMenuItem::separator(app)?;
+    let cloud = MenuItem::with_id(app, "nav_cloud", "云端管理", true, None::<&str>)?;
     let about = MenuItem::with_id(app, "nav_about", "关于", true, None::<&str>)?;
-    let admin = MenuItem::with_id(app, "admin", "打开管理后台…", true, None::<&str>)?;
+    let admin = MenuItem::with_id(app, "admin", "打开网页后台…", true, None::<&str>)?;
     let sep4 = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
 
@@ -188,6 +349,7 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &prefs,
             &files,
             &serve,
+            &cloud,
             &sep3,
             &about,
             &admin,
@@ -278,6 +440,27 @@ pub fn run() {
             ts_serve_reset,
             ts_kernel_info,
             ts_ensure_kernel,
+            api_test,
+            api_list_devices,
+            api_delete_device,
+            api_authorize_device,
+            api_set_device_name,
+            api_set_device_tags,
+            api_expire_device,
+            api_set_device_key_expiry,
+            api_set_device_routes,
+            api_get_dns,
+            api_set_dns_nameservers,
+            api_set_magic_dns,
+            api_set_dns_search_paths,
+            api_get_acl,
+            api_set_acl,
+            api_list_users,
+            api_list_keys,
+            api_create_auth_key,
+            api_delete_key,
+            api_get_settings,
+            api_patch_settings,
         ])
         .setup(|app| {
             if let Ok(resource) = app.path().resource_dir() {
@@ -316,6 +499,7 @@ pub fn run() {
                     "nav_prefs" => navigate(app, "prefs"),
                     "nav_files" => navigate(app, "files"),
                     "nav_serve" => navigate(app, "serve"),
+                    "nav_cloud" => navigate(app, "cloud"),
                     "nav_about" => navigate(app, "about"),
                     "admin" => {
                         let url = tailscale::get_status()

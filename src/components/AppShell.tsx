@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import {
   CircleUserRound,
+  Cloud,
   FolderOpen,
   Globe2,
   Info,
@@ -23,6 +24,7 @@ export type PageId =
   | "files"
   | "serve"
   | "tools"
+  | "cloud"
   | "account"
   | "about";
 
@@ -35,6 +37,7 @@ const NAV: Array<{ id: PageId; label: string; icon: typeof Network }> = [
   { id: "files", label: "文件传输", icon: FolderOpen },
   { id: "serve", label: "服务分享", icon: Server },
   { id: "tools", label: "诊断与中继", icon: RadioTower },
+  { id: "cloud", label: "云端管理", icon: Cloud },
   { id: "account", label: "账号", icon: CircleUserRound },
   { id: "about", label: "关于", icon: Info },
 ];

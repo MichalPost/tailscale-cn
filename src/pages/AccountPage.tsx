@@ -1,4 +1,4 @@
-import { ExternalLink, Loader2, LogIn, LogOut } from "lucide-react";
+import { Cloud, ExternalLink, Loader2, LogIn, LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -15,12 +15,14 @@ export function AccountPage({
   onLogin,
   onLogout,
   onOpenAdmin,
+  onOpenCloud,
 }: {
   status: StatusView | null;
   busy: boolean;
   onLogin: () => void;
   onLogout: () => void;
   onOpenAdmin: () => void;
+  onOpenCloud: () => void;
 }) {
   const a = status?.account;
   const loggedOut = status?.prefs.loggedOut;
@@ -30,7 +32,8 @@ export function AccountPage({
       <header>
         <h1 className="text-xl font-semibold tracking-tight">账号</h1>
         <p className="text-sm text-muted-foreground">
-          查看当前登录账号，或重新登录、打开管理后台
+          本机登录只让这台设备加入组网；管理全网设备 / DNS / 策略请到「云端管理」用 API
+          访问令牌
         </p>
       </header>
 
@@ -86,7 +89,11 @@ export function AccountPage({
               onClick={onOpenAdmin}
             >
               <ExternalLink />
-              打开管理后台
+              打开网页后台
+            </Button>
+            <Button type="button" size="sm" variant="outline" onClick={onOpenCloud}>
+              <Cloud />
+              云端管理
             </Button>
           </div>
           {status?.adminUrl ? (
@@ -94,6 +101,23 @@ export function AccountPage({
               {status.adminUrl}
             </p>
           ) : null}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-sm">登录 vs 访问令牌</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-2 text-sm text-muted-foreground">
+          <p>
+            <span className="font-medium text-foreground">本机登录：</span>
+            用浏览器完成身份验证，让这台电脑加入组网。不能用来改全网 ACL、DNS、审批设备。
+          </p>
+          <p>
+            <span className="font-medium text-foreground">API 访问令牌：</span>
+            在网页后台「密钥」页生成（tskey-api-…），保存在 TailCN
+            本机后即可在「云端管理」操作全网。官方不支持用账号密码直接调 API。
+          </p>
         </CardContent>
       </Card>
     </div>
