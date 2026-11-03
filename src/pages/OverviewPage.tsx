@@ -1,5 +1,6 @@
 import { Loader2, LogIn } from "lucide-react";
 import { ConclusionStrip } from "@/components/ConclusionStrip";
+import { needsKernelHelp } from "@/components/KernelBanner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -8,11 +9,9 @@ import type { KernelInfo, StatusView } from "@/lib/tailscale";
 export function OverviewPage({
   status,
   busy,
-  error,
   kernel,
   onRefresh,
   onToggle,
-  onEnsureKernel,
   onLogin,
 }: {
   status: StatusView | null;
@@ -26,13 +25,8 @@ export function OverviewPage({
 }) {
   const sum = status?.pathSummary;
   const backend = status?.backendState;
-  const needKernel =
-    !status ||
-    (kernel != null && !kernel.ready) ||
-    backend === "NoState" ||
-    backend === "Stopped";
   const needLogin =
-    !needKernel &&
+    !needsKernelHelp(status, kernel) &&
     (backend === "NeedsLogin" ||
       !!status?.prefs.loggedOut ||
       !!status?.authUrl);
@@ -55,26 +49,7 @@ export function OverviewPage({
         onToggle={onToggle}
       />
 
-      {needKernel ? (
-        <Card className="border-amber-500/40 bg-amber-500/5">
-          <CardContent className="flex flex-wrap items-center justify-between gap-3 py-4">
-            <div className="space-y-1 text-sm">
-              <p className="font-medium">组网服务未就绪</p>
-              <p className="text-muted-foreground">
-                {error ||
-                  kernel?.detail ||
-                  "Windows 上与官方共用服务名 Tailscale。关掉官方客户端后服务可能停掉——不必再开官方窗口，点右侧用 TailCN 内嵌内核拉起即可。"}
-              </p>
-            </div>
-            <Button type="button" size="sm" disabled={busy} onClick={onEnsureKernel}>
-              {busy ? <Loader2 className="animate-spin" /> : null}
-              启动组网服务
-            </Button>
-          </CardContent>
-        </Card>
-      ) : null}
-
-      {!needKernel && needLogin ? (
+      {needLogin ? (
         <Card className="border-primary/30 bg-primary/5">
           <CardContent className="flex flex-wrap items-center justify-between gap-3 py-4">
             <div className="space-y-1 text-sm">

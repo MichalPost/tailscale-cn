@@ -12,6 +12,7 @@ import {
   type PeerView,
   type StatusView,
 } from "@/lib/tailscale";
+import { segmentedClass } from "@/lib/segmented";
 import { cn } from "@/lib/utils";
 
 export function DevicesPage({
@@ -118,6 +119,8 @@ export function DevicesPage({
             type="button"
             size="sm"
             variant={filter === id ? "default" : "outline"}
+            aria-pressed={filter === id}
+            className={segmentedClass(filter === id)}
             onClick={() => startFilterTransition(() => setFilter(id))}
           >
             {label}

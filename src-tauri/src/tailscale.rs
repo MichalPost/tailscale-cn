@@ -587,7 +587,16 @@ pub fn get_status() -> Result<StatusView, String> {
 
 pub fn set_running(want: bool) -> Result<String, String> {
     if want {
-        run_cli(&["up"])
+        // Official tray Exit often leaves the Windows service down / NoState.
+        let _ = wake_kernel();
+        if daemon_health().is_err() {
+            let _ = ensure_kernel();
+        }
+        run_cli(&["up"]).or_else(|e| {
+            Err(format!(
+                "{e}（若刚关掉官方客户端，请先在总览点「启动组网服务」）"
+            ))
+        })
     } else {
         run_cli(&["down"])
     }
@@ -669,6 +678,11 @@ fn backend_state_quick() -> String {
 /// Start interactive login and return the browser AuthURL (official client flow).
 /// Does not block until the user finishes signing in.
 pub fn login() -> Result<String, String> {
+    let _ = wake_kernel();
+    if daemon_health().is_err() {
+        let _ = ensure_kernel();
+    }
+
     let existing = read_auth_url();
     if !existing.is_empty() {
         return Ok(existing);

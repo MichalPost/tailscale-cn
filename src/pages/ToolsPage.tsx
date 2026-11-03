@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { segmentedClass } from "@/lib/segmented";
 import { tsApi, type StatusView } from "@/lib/tailscale";
 
 /** 从 netcheck 文本里抠出「区域 + 延迟」做简易热力条 */
@@ -157,6 +158,8 @@ export function ToolsPage({
             type="button"
             size="sm"
             variant={status?.prefs.advertiseConnector ? "default" : "outline"}
+            aria-pressed={!!status?.prefs.advertiseConnector}
+            className={segmentedClass(!!status?.prefs.advertiseConnector)}
             disabled={busy}
             onClick={() =>
               onPref("advertise-connector", !status?.prefs.advertiseConnector)

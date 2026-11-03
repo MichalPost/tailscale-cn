@@ -17,7 +17,9 @@ export function ConclusionStrip({
   onRefresh: () => void | Promise<unknown>;
   onToggle: (want: boolean) => void | Promise<unknown>;
 }) {
-  const running = status?.backendState === "Running";
+  const backend = status?.backendState;
+  const daemonDown = !status || backend === "NoState";
+  const running = backend === "Running";
   const [optimisticRunning, setOptimisticRunning] = useOptimistic(
     !!running,
     (_current, next: boolean) => next,
@@ -50,14 +52,21 @@ export function ConclusionStrip({
               出口 <span className="font-medium text-foreground">{exit}</span>
             </span>
             <span className="text-muted-foreground">·</span>
-            <Badge variant={optimisticRunning ? "default" : "outline"}>
-              本机 {backendStateLabel(status?.backendState)}
+            <Badge
+              variant={optimisticRunning ? "default" : "outline"}
+              className={cn(
+                daemonDown && "border-amber-500/50 text-amber-700 dark:text-amber-300",
+              )}
+            >
+              本机 {backendStateLabel(backend)}
             </Badge>
           </div>
           <p className="text-[11px] text-muted-foreground">
-            {status
-              ? `${status.selfHost || "本机"} · ${status.selfDns || "—"}`
-              : "尚未读取本机状态"}
+            {daemonDown
+              ? "组网服务未就绪。关掉官方客户端后常见；到下方点「启动组网服务」，或先点连接开关尝试拉起。"
+              : status
+                ? `${status.selfHost || "本机"} · ${status.selfDns || "—"}`
+                : "尚未读取本机状态"}
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -65,7 +74,7 @@ export function ConclusionStrip({
             <span className="text-xs text-muted-foreground">连接</span>
             <Switch
               checked={optimisticRunning}
-              disabled={busy || pending || !status}
+              disabled={busy || pending || (!status && !daemonDown)}
               onCheckedChange={(want) => {
                 startTransition(async () => {
                   setOptimisticRunning(want);

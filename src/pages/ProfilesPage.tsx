@@ -65,7 +65,11 @@ export function ProfilesPage({
             list.map((p) => (
               <div
                 key={p.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2.5"
+                className={
+                  p.selected
+                    ? "flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/40 bg-primary/5 px-3 py-2.5 ring-1 ring-primary/20"
+                    : "flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2.5"
+                }
               >
                 <div>
                   <div className="flex flex-wrap items-center gap-2 font-medium">

@@ -20,7 +20,7 @@ import {
   setNotifyEnabled,
 } from "@/lib/desktop";
 import type { StatusView } from "@/lib/tailscale";
-import { cn } from "@/lib/utils";
+import { segmentedClass } from "@/lib/segmented";
 
 export function PrefsPage({
   status,
@@ -87,11 +87,9 @@ export function PrefsPage({
                   size="sm"
                   variant={selected ? "default" : "outline"}
                   aria-pressed={selected}
-                  className={cn(
+                  className={segmentedClass(
+                    selected,
                     !themeMounted && "opacity-70",
-                    selected
-                      ? "ring-2 ring-primary/35 ring-offset-2 ring-offset-background"
-                      : "text-muted-foreground",
                   )}
                   disabled={!themeMounted}
                   onClick={() => setTheme(value)}

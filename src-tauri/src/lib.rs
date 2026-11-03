@@ -724,6 +724,7 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 }
 
 fn refresh_tray(app: &AppHandle) {
+    let _ = tailscale::wake_kernel();
     if let Ok(menu) = build_tray_menu(app) {
         if let Some(tray) = app.tray_by_id("main-tray") {
             let _ = tray.set_menu(Some(menu));
@@ -865,6 +866,7 @@ pub fn run() {
                 eprintln!("global shortcut register failed: {e}");
             }
 
+            let _ = tailscale::wake_kernel();
             let menu = build_tray_menu(app.handle())?;
             let icon = app
                 .default_window_icon()
@@ -892,6 +894,7 @@ pub fn run() {
                             let _ = app.emit("tray-refresh", ());
                         }
                         "toggle" => {
+                            let _ = tailscale::wake_kernel();
                             let want = tailscale::get_status()
                                 .map(|s| s.backend_state != "Running")
                                 .unwrap_or(true);

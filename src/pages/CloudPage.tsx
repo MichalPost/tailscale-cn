@@ -23,6 +23,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { segmentedClass } from "@/lib/segmented";
 import {
   clearCloudCreds,
   cloudApi,
@@ -232,6 +233,8 @@ export function CloudPage() {
                 type="button"
                 size="sm"
                 variant={mode === id ? "default" : "outline"}
+                aria-pressed={mode === id}
+                className={segmentedClass(mode === id)}
                 onClick={() => setMode(id)}
               >
                 {label}
@@ -651,6 +654,8 @@ export function CloudPage() {
                     type="button"
                     size="sm"
                     variant={aclMode === "visual" ? "default" : "outline"}
+                    aria-pressed={aclMode === "visual"}
+                    className={segmentedClass(aclMode === "visual")}
                     onClick={() => setAclMode("visual")}
                   >
                     图形编辑
@@ -659,6 +664,8 @@ export function CloudPage() {
                     type="button"
                     size="sm"
                     variant={aclMode === "source" ? "default" : "outline"}
+                    aria-pressed={aclMode === "source"}
+                    className={segmentedClass(aclMode === "source")}
                     onClick={() => setAclMode("source")}
                   >
                     源码

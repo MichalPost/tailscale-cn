@@ -3,6 +3,7 @@ import { Download, FolderOpen, Loader2, Send, Users } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { pickDirectory, pickFiles } from "@/lib/desktop";
+import { segmentedClass } from "@/lib/segmented";
 import {
   Card,
   CardContent,
@@ -80,6 +81,8 @@ export function FilesPage({
                     type="button"
                     size="xs"
                     variant={target === p.hostname ? "default" : "outline"}
+                    aria-pressed={target === p.hostname}
+                    className={segmentedClass(target === p.hostname)}
                     onClick={() => setTarget(p.hostname || p.dnsName)}
                   >
                     {p.hostname}

@@ -40,7 +40,7 @@
 - 组网控制一律经 Rust 调本机 CLI（`src-tauri/src/tailscale.rs`），**不要**在前端直接拼 shell 或假造 HTTP API。
 - 新增/改名命令：`lib.rs` 的 `#[tauri::command]` + `generate_handler!` 与 `src/lib/tailscale.ts` 的 `tsApi` **成对**改完。
 - 视图 DTO：Rust `#[serde(rename_all = "camelCase")]` ↔ 前端 `StatusView` / `PeerView` / `PrefsView` 等字段名一致；改一边必须改另一边。
-- 安装包内嵌开源内核；已装官方客户端时可复用其服务，勿假设永远只有一种安装路径。
+- 安装包内嵌开源内核；与官方共用 Windows 服务名 `Tailscale`。启动/「启动组网服务」会把服务指到内嵌内核；关掉官方窗口后若 `NoState`，先 `wake_kernel`/`ensure_kernel`，勿假设官方 GUI 必须开着。
 - 单实例（`tauri-plugin-single-instance`）；托盘与主窗口行为改动时保持「关窗不误杀守护进程」语义（守护进程是系统服务，不是 WebView 生命周期）。
 
 **本地开发**：
