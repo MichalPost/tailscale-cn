@@ -102,9 +102,23 @@ export interface LockGuide {
   tips: string[];
 }
 
+export interface ServeMappingView {
+  id: string;
+  host: string;
+  listenPort: string;
+  path: string;
+  proxy: string;
+  targetHost: string;
+  targetPort: string;
+  funnel: boolean;
+  kind: string;
+  url: string;
+}
+
 export interface ServeStatusView {
   rawJson: string;
   summary: string;
+  mappings: ServeMappingView[];
 }
 
 export interface KernelInfo {
@@ -206,6 +220,8 @@ export const tsApi = {
   serveStatus: () => invoke<ServeStatusView>("ts_serve_status"),
   serveSet: (target: string, funnel: boolean) =>
     invoke<string>("ts_serve_set", { target, funnel }),
+  servePublish: (target: string, path: string, funnel: boolean) =>
+    invoke<string>("ts_serve_publish", { target, path, funnel }),
   serveReset: (funnel: boolean) => invoke<string>("ts_serve_reset", { funnel }),
   kernelInfo: () => invoke<KernelInfo>("ts_kernel_info"),
   ensureKernel: () => invoke<string>("ts_ensure_kernel"),

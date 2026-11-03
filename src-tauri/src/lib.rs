@@ -105,6 +105,11 @@ fn ts_serve_set(target: String, funnel: bool) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn ts_serve_publish(target: String, path: String, funnel: bool) -> Result<String, String> {
+    tailscale::serve_publish(target, path, funnel)
+}
+
+#[tauri::command]
 fn ts_serve_reset(funnel: bool) -> Result<String, String> {
     tailscale::serve_reset(funnel)
 }
@@ -828,6 +833,7 @@ pub fn run() {
             ts_file_receive,
             ts_serve_status,
             ts_serve_set,
+            ts_serve_publish,
             ts_serve_reset,
             ts_kernel_info,
             ts_ensure_kernel,

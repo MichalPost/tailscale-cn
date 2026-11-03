@@ -146,11 +146,28 @@ pub struct PathSummary {
     pub offline: u32,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ServeMappingView {
+    pub id: String,
+    pub host: String,
+    pub listen_port: String,
+    pub path: String,
+    pub proxy: String,
+    pub target_host: String,
+    pub target_port: String,
+    pub funnel: bool,
+    pub kind: String,
+    pub url: String,
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ServeStatusView {
     pub raw_json: String,
     pub summary: String,
+    #[serde(default)]
+    pub mappings: Vec<ServeMappingView>,
 }
 
 fn run_cli(args: &[&str]) -> Result<String, String> {
@@ -843,37 +860,118 @@ pub fn file_receive(dir: String, conflict: Option<String>) -> Result<String, Str
     run_cli(&["file", "get", &cflag, dir.trim()])
 }
 
-fn summarize_serve_json(text: &str) -> String {
-    if let Ok(v) = serde_json::from_str::<Value>(text) {
-        let mut lines = Vec::new();
-        if let Some(web) = v.get("Web").and_then(|x| x.as_object()) {
-            for (host, cfg) in web {
-                if let Some(handlers) = cfg.get("Handlers").and_then(|x| x.as_object()) {
-                    for (path, h) in handlers {
-                        let proxy = h
-                            .get("Proxy")
-                            .and_then(|x| x.as_str())
-                            .unwrap_or("—");
-                        lines.push(format!("{host}{path} → {proxy}"));
-                    }
+fn parse_proxy(proxy: &str) -> (String, String) {
+    let p = proxy.trim();
+    if p.is_empty() {
+        return ("—".into(), "—".into());
+    }
+    // 3000 | localhost:3000 | http://127.0.0.1:3000/
+    let stripped = p
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .trim_end_matches('/');
+    if let Some((host, port)) = stripped.rsplit_once(':') {
+        if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) {
+            let host = if host.is_empty() { "127.0.0.1" } else { host };
+            return (host.to_string(), port.to_string());
+        }
+    }
+    if stripped.chars().all(|c| c.is_ascii_digit()) {
+        return ("127.0.0.1".into(), stripped.to_string());
+    }
+    (stripped.to_string(), "—".into())
+}
+
+fn collect_serve_mappings(v: &Value) -> Vec<ServeMappingView> {
+    let mut out = Vec::new();
+    let allow = v
+        .get("AllowFunnel")
+        .and_then(|x| x.as_object())
+        .cloned()
+        .unwrap_or_default();
+
+    if let Some(web) = v.get("Web").and_then(|x| x.as_object()) {
+        for (host_port, cfg) in web {
+            let funnel = allow
+                .get(host_port)
+                .and_then(|x| x.as_bool())
+                .unwrap_or(false);
+            let (host, listen_port) = host_port
+                .rsplit_once(':')
+                .map(|(h, p)| (h.to_string(), p.to_string()))
+                .unwrap_or_else(|| (host_port.clone(), "443".into()));
+            if let Some(handlers) = cfg.get("Handlers").and_then(|x| x.as_object()) {
+                for (path, h) in handlers {
+                    let proxy = h
+                        .get("Proxy")
+                        .and_then(|x| x.as_str())
+                        .or_else(|| h.get("Path").and_then(|x| x.as_str()))
+                        .unwrap_or("—")
+                        .to_string();
+                    let (target_host, target_port) = parse_proxy(&proxy);
+                    let scheme = if listen_port == "80" { "http" } else { "https" };
+                    let url = format!("{scheme}://{host}{path}");
+                    out.push(ServeMappingView {
+                        id: format!("{host_port}|{path}|{proxy}"),
+                        host: host.clone(),
+                        listen_port: listen_port.clone(),
+                        path: path.clone(),
+                        proxy: proxy.clone(),
+                        target_host,
+                        target_port,
+                        funnel,
+                        kind: if funnel { "公网".into() } else { "组网".into() },
+                        url,
+                    });
                 }
             }
         }
-        if lines.is_empty() {
-            "当前无 Serve/Funnel 映射".into()
-        } else {
-            lines.join("\n")
+    }
+
+    // TCP forward entries (no HTTP handler)
+    if let Some(tcp) = v.get("TCP").and_then(|x| x.as_object()) {
+        for (port, cfg) in tcp {
+            if let Some(fwd) = cfg.get("TCPForward").and_then(|x| x.as_str()) {
+                let (target_host, target_port) = parse_proxy(fwd);
+                out.push(ServeMappingView {
+                    id: format!("tcp|{port}|{fwd}"),
+                    host: "TCP".into(),
+                    listen_port: port.clone(),
+                    path: "—".into(),
+                    proxy: fwd.to_string(),
+                    target_host,
+                    target_port,
+                    funnel: false,
+                    kind: "TCP".into(),
+                    url: format!("tcp://*:{port}"),
+                });
+            }
         }
+    }
+    out
+}
+
+fn summarize_serve_mappings(mappings: &[ServeMappingView]) -> String {
+    if mappings.is_empty() {
+        "当前无 Serve/Funnel 映射".into()
     } else {
-        text.chars().take(400).collect()
+        mappings
+            .iter()
+            .map(|m| format!("{} {} → {} ({})", m.url, m.path, m.proxy, m.kind))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 }
 
 pub fn serve_status() -> Result<ServeStatusView, String> {
     let text = run_cli(&["serve", "status", "--json"]).or_else(|_| run_cli(&["serve", "status"]))?;
+    let mappings = serde_json::from_str::<Value>(&text)
+        .map(|v| collect_serve_mappings(&v))
+        .unwrap_or_default();
     Ok(ServeStatusView {
-        summary: summarize_serve_json(&text),
+        summary: summarize_serve_mappings(&mappings),
         raw_json: text,
+        mappings,
     })
 }
 
@@ -886,6 +984,41 @@ pub fn serve_set(target: String, funnel: bool) -> Result<String, String> {
         run_cli(&["funnel", "--bg", t])
     } else {
         run_cli(&["serve", "--bg", t])
+    }
+}
+
+/// Publish local service with optional mount path. `target` is port or URL.
+pub fn serve_publish(target: String, path: String, funnel: bool) -> Result<String, String> {
+    let t = target.trim();
+    if t.is_empty() {
+        return Err("请填写本地端口或目标，例如 5173 或 http://127.0.0.1:5173".into());
+    }
+    let mount = {
+        let p = path.trim();
+        if p.is_empty() {
+            "/".to_string()
+        } else if p.starts_with('/') {
+            p.to_string()
+        } else {
+            format!("/{p}")
+        }
+    };
+    // Normalize bare port → http://127.0.0.1:port for clearer proxy
+    let dest = if t.chars().all(|c| c.is_ascii_digit()) {
+        format!("http://127.0.0.1:{t}")
+    } else {
+        t.to_string()
+    };
+    if funnel {
+        if mount == "/" {
+            run_cli(&["funnel", "--bg", &dest])
+        } else {
+            run_cli(&["funnel", "--bg", &mount, &dest])
+        }
+    } else if mount == "/" {
+        run_cli(&["serve", "--bg", &dest])
+    } else {
+        run_cli(&["serve", "--bg", &mount, &dest])
     }
 }
 

@@ -15,7 +15,7 @@ const NAV: Array<{ id: PageId; label: string }> = [
   { id: "prefs", label: "偏好" },
   { id: "files", label: "发文件" },
   { id: "drive", label: "共享文件夹" },
-  { id: "serve", label: "服务分享" },
+  { id: "serve", label: "端口映射" },
   { id: "tools", label: "诊断与中继" },
   { id: "profiles", label: "账号切换" },
   { id: "cloud", label: "云端管理" },

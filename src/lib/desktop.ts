@@ -40,6 +40,21 @@ export async function setNotifyEnabled(on: boolean): Promise<void> {
   await s.set("notify", on);
 }
 
+/** Friendly names for Serve mappings (Tailscale has no name field). */
+export async function getServeNames(): Promise<Record<string, string>> {
+  const s = await settings();
+  return (await s.get<Record<string, string>>("serveNames")) ?? {};
+}
+
+export async function setServeName(id: string, name: string): Promise<void> {
+  const s = await settings();
+  const map = (await s.get<Record<string, string>>("serveNames")) ?? {};
+  const n = name.trim();
+  if (n) map[id] = n;
+  else delete map[id];
+  await s.set("serveNames", map);
+}
+
 export async function notify(title: string, body: string) {
   if (!(await getNotifyEnabled())) return;
   let granted = await isPermissionGranted();

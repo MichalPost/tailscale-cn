@@ -346,18 +346,16 @@ export default function App() {
           {page === "drive" ? <DrivePage busy={busy} /> : null}
           {page === "serve" ? (
             <ServePage
+              status={status}
               busy={busy}
               onRefresh={() => tsApi.serveStatus()}
-              onSet={(target, funnel) =>
-                void wrap(
-                  () => tsApi.serveSet(target, funnel),
-                  funnel ? "已启用 Funnel" : "已启用 Serve",
-                )
+              onPublish={(target, path, funnel) =>
+                wrap(() => tsApi.servePublish(target, path, funnel))
               }
               onReset={(funnel) =>
-                void wrap(
+                wrap(
                   () => tsApi.serveReset(funnel),
-                  funnel ? "已重置 Funnel" : "已重置 Serve",
+                  funnel ? "已清除公网开放" : "已清除组网分享",
                 )
               }
             />
