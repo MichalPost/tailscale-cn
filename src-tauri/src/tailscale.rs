@@ -425,6 +425,9 @@ fn service_uses_bundled_daemon() -> Option<bool> {
 }
 
 /// Start the IPN engine without requiring the official GUI (`tailscale up`).
+/// On Windows, always prefer `--unattended`: without it, when the last LocalAPI
+/// client (official tray) disconnects, tailscaled stops LocalBackend → NoState
+/// (see tailscale/tailscale#6610, #7055).
 /// `up` may block on browser auth — spawn and poll BackendState briefly.
 fn kick_ipn() -> Result<String, String> {
     let state = daemon_reachable()?;
@@ -432,17 +435,23 @@ fn kick_ipn() -> Result<String, String> {
         state.as_str(),
         "Running" | "NeedsLogin" | "Starting" | "NeedsMachineAuth"
     ) {
+        // Still force server-mode so closing any GUI cannot drop the backend.
+        let _ = run_cli(&["set", "--unattended=true"]);
         return Ok(state);
     }
 
     let program = cli_program();
     let mut cmd = Command::new(&program);
-    cmd.args(["up"]);
     #[cfg(windows)]
     {
+        cmd.args(["up", "--unattended=true"]);
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    {
+        cmd.args(["up"]);
     }
     let _ = cmd
         .spawn()
@@ -452,6 +461,7 @@ fn kick_ipn() -> Result<String, String> {
         std::thread::sleep(std::time::Duration::from_millis(500));
         if let Ok(s) = daemon_reachable() {
             if s != "NoState" && !s.is_empty() {
+                let _ = run_cli(&["set", "--unattended=true"]);
                 return Ok(s);
             }
         }
@@ -956,11 +966,18 @@ pub fn set_running(want: bool) -> Result<String, String> {
         if daemon_reachable().is_err() || service_uses_bundled_daemon() == Some(false) {
             let _ = ensure_kernel();
         }
-        run_cli(&["up"]).or_else(|e| {
-            Err(format!(
-                "{e}（若刚关掉官方客户端，请先在 TailCN 点「启动」把服务改挂到内嵌内核）"
-            ))
-        })
+        // --unattended keeps LocalBackend after CLI/GUI LocalAPI clients disconnect.
+        run_cli(&["up", "--unattended=true"])
+            .or_else(|_| run_cli(&["up"]))
+            .and_then(|out| {
+                let _ = run_cli(&["set", "--unattended=true"]);
+                Ok(out)
+            })
+            .or_else(|e| {
+                Err(format!(
+                    "{e}（若刚关掉官方客户端，请先在 TailCN 点「启动」把服务改挂到内嵌内核，并确认已开「无人值守」）"
+                ))
+            })
     } else {
         run_cli(&["down"])
     }

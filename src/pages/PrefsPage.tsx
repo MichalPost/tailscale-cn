@@ -232,7 +232,7 @@ export function PrefsPage({
           />
           <Row
             label="无人值守运行"
-            desc="Windows：注销用户后组网服务仍继续（对应官方 Run Unattended）"
+            desc="Windows 必需：关掉官方托盘/注销用户后 IPN 仍保持运行；否则 LocalAPI 客户端一断就会掉到 NoState"
             checked={!!p?.unattended}
             disabled={busy}
             onChange={(v) => onPref("unattended", v)}
