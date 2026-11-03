@@ -18,7 +18,7 @@ const NAV: Array<{ id: PageId; label: string }> = [
   { id: "serve", label: "端口映射" },
   { id: "tools", label: "诊断与中继" },
   { id: "profiles", label: "账号切换" },
-  { id: "cloud", label: "云端管理" },
+  { id: "cloud", label: "云端 API" },
   { id: "account", label: "账号" },
   { id: "about", label: "关于" },
 ];

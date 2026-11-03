@@ -204,12 +204,27 @@ export function CloudPage() {
 
   return (
     <div className="@container/cloud mx-auto max-w-5xl space-y-4 motion-safe:animate-fade-in">
-      <header className="space-y-1">
+      <header className="space-y-2">
         <h1 className="text-xl font-semibold tracking-tight">云端管理</h1>
         <p className="text-sm text-muted-foreground text-pretty">
-          管理整个组网（设备授权、DNS、访问策略、用户、密钥等）。走官方控制面 API：可用个人
-          API 访问令牌，或按最小权限使用 OAuth / 信任凭证；本机登录密码不能直接调用。
+          这里对应官方{" "}
+          <button
+            type="button"
+            className="font-medium text-primary underline-offset-2 hover:underline"
+            onClick={() => void openUrl("https://tailscale.com/api")}
+          >
+            Tailscale API
+          </button>
+          （控制面），不是总览里的本机 CLI。下方先保存 API 访问令牌或 OAuth
+          客户端，才会出现设备 / DNS / 访问策略 / 用户 / 密钥 / Webhooks / 日志 /
+          Services / 姿态集成等页签；「全部 API」可点选目录里任意路径试用。
         </p>
+        {!ready ? (
+          <p className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[12px] text-amber-900 dark:text-amber-100">
+            尚未配置云端凭证，所以其它页签不会出现——请先在本卡片保存令牌或 OAuth。令牌可在
+            admin 后台 → Settings → Keys 创建。
+          </p>
+        ) : null}
       </header>
 
       <Card>
