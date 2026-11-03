@@ -128,6 +128,8 @@ export interface KernelInfo {
   versionFile: string;
   ready: boolean;
   detail: string;
+  serviceImage: string;
+  serviceOurs: boolean;
 }
 
 export interface ProfileView {

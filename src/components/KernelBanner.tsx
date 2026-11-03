@@ -9,7 +9,9 @@ export function needsKernelHelp(
   kernel: KernelInfo | null,
 ) {
   // Only the Windows daemon/LocalAPI. NoState / Stopped / NeedsLogin = 服务已在跑，只是 IPN 未上线。
+  // Official ImagePath still counts as "needs help" — closing the official GUI strands NoState.
   if (kernel != null && !kernel.ready) return true;
+  if (kernel != null && kernel.serviceImage && !kernel.serviceOurs) return true;
   return !status;
 }
 

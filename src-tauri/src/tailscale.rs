@@ -51,6 +51,10 @@ pub struct KernelInfo {
     pub version_file: String,
     pub ready: bool,
     pub detail: String,
+    /// Windows service ImagePath (empty if unknown / non-Windows).
+    pub service_image: String,
+    /// True when ImagePath points at TailCN's bundled tailscaled.
+    pub service_ours: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -218,8 +222,32 @@ pub fn kernel_info() -> KernelInfo {
         .to_string();
     let cli_ok = probe().is_ok();
     let reachable = daemon_reachable();
+    let service_image = windows_tailscale_image_path().unwrap_or_default();
+    let service_ours = service_uses_bundled_daemon().unwrap_or(false);
     // UI "ready" = LocalAPI up (incl. NoState). IPN login is a separate step.
     let ready = reachable.is_ok();
+    let detail = match &reachable {
+        Ok(state) => {
+            if !service_image.is_empty() && !service_ours {
+                format!(
+                    "服务在响应（{state}），但映像路径仍是官方/其它安装：{service_image}。请点「启动」强制改挂到 TailCN 内嵌内核，否则关掉官方窗口后会停在 NoState。"
+                )
+            } else if state == "NoState" {
+                format!(
+                    "服务正常 · NoState（守护进程已起，IPN 未上线）。请打开「连接」或「浏览器登录」，不必依赖官方桌面。"
+                )
+            } else {
+                format!("服务正常 · {state}")
+            }
+        }
+        Err(e) => {
+            if cli_ok {
+                e.clone()
+            } else {
+                format!("未找到可用 CLI。{e}")
+            }
+        }
+    };
     KernelInfo {
         bundled,
         cli_path: cli.display().to_string(),
@@ -229,16 +257,9 @@ pub fn kernel_info() -> KernelInfo {
             .unwrap_or_default(),
         version_file,
         ready,
-        detail: match reachable {
-            Ok(state) => format!("服务正常 · {state}"),
-            Err(e) => {
-                if cli_ok {
-                    e
-                } else {
-                    format!("未找到可用 CLI。{e}")
-                }
-            }
-        },
+        detail,
+        service_image,
+        service_ours,
     }
 }
 
@@ -331,6 +352,121 @@ fn wait_daemon_reachable(attempts: u32) -> Result<String, String> {
         }
     }
     Err(last)
+}
+
+/// Query Windows service ImagePath for `Tailscale` (`sc qc`).
+fn windows_tailscale_image_path() -> Option<String> {
+    #[cfg(not(windows))]
+    {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        let out = Command::new("sc")
+            .args(["qc", "Tailscale"])
+            .output()
+            .ok()?;
+        if !out.status.success() && out.stdout.is_empty() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        for line in text.lines() {
+            let trimmed = line.trim();
+            // BINARY_PATH_NAME   : "C:\Path\tailscaled.exe"
+            if let Some(idx) = trimmed.find("BINARY_PATH_NAME") {
+                let rest = trimmed[idx + "BINARY_PATH_NAME".len()..].trim();
+                let rest = rest.trim_start_matches(':').trim();
+                let path = rest.trim_matches('"').trim();
+                if !path.is_empty() {
+                    // Strip trailing service args if present.
+                    let exe = if let Some(stripped) = path.strip_prefix('"') {
+                        stripped.split('"').next().unwrap_or(stripped)
+                    } else {
+                        path.split_whitespace().next().unwrap_or(path)
+                    };
+                    return Some(exe.to_string());
+                }
+            }
+        }
+        None
+    }
+}
+
+fn normalize_win_path(p: &str) -> String {
+    p.trim()
+        .trim_matches('"')
+        .replace('/', "\\")
+        .to_lowercase()
+}
+
+/// Whether the running Tailscale service binary is TailCN's bundled daemon.
+fn service_uses_bundled_daemon() -> Option<bool> {
+    let daemon = daemon_program()?;
+    let image = windows_tailscale_image_path()?;
+    let image_n = normalize_win_path(&image);
+    let daemon_n = normalize_win_path(&daemon.to_string_lossy());
+    if image_n.is_empty() || daemon_n.is_empty() {
+        return None;
+    }
+    if image_n == daemon_n || image_n.contains(&daemon_n) {
+        return Some(true);
+    }
+    // Same folder (kernel\tailscaled.exe under TailCN install).
+    if let Some(parent) = daemon.parent() {
+        let parent_n = normalize_win_path(&parent.to_string_lossy());
+        if !parent_n.is_empty()
+            && image_n.contains(&parent_n)
+            && image_n.contains("tailscaled")
+        {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+/// Start the IPN engine without requiring the official GUI (`tailscale up`).
+/// `up` may block on browser auth — spawn and poll BackendState briefly.
+fn kick_ipn() -> Result<String, String> {
+    let state = daemon_reachable()?;
+    if matches!(
+        state.as_str(),
+        "Running" | "NeedsLogin" | "Starting" | "NeedsMachineAuth"
+    ) {
+        return Ok(state);
+    }
+
+    let program = cli_program();
+    let mut cmd = Command::new(&program);
+    cmd.args(["up"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let _ = cmd
+        .spawn()
+        .map_err(|e| format!("无法执行 tailscale up：{e}"))?;
+
+    for _ in 0..24 {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        if let Ok(s) = daemon_reachable() {
+            if s != "NoState" && !s.is_empty() {
+                return Ok(s);
+            }
+        }
+    }
+    daemon_reachable()
+}
+
+fn is_fully_logged_in() -> bool {
+    let Ok(s) = get_status() else {
+        return false;
+    };
+    if s.backend_state != "Running" || s.prefs.logged_out {
+        return false;
+    }
+    !s.account.login_name.is_empty() || !s.self_ips.is_empty()
 }
 
 /// Run install-system-daemon + start, or stop. If already elevated, do it in-process
@@ -461,23 +597,78 @@ fn run_service_ops(install_and_start: bool) -> Result<String, String> {
 
 #[cfg(windows)]
 fn ensure_kernel_windows() -> Result<String, String> {
-    if daemon_reachable().is_ok() {
-        return Ok("组网服务已可用".into());
+    let ours = service_uses_bundled_daemon();
+    let reachable = daemon_reachable();
+
+    // LocalAPI up but still the official (or other) binary → must rebind.
+    // Otherwise closing the official GUI leaves TailCN stuck on NoState.
+    if reachable.is_ok() && ours == Some(true) {
+        let state = reachable.unwrap_or_else(|_| "Unknown".into());
+        let state = if state == "NoState" || state == "Stopped" {
+            kick_ipn().unwrap_or(state)
+        } else {
+            state
+        };
+        return Ok(format!(
+            "组网服务已用内嵌内核运行（{state}）。若未上线请打开「连接」或「浏览器登录」。"
+        ));
     }
 
-    // Soft start first (no UAC).
+    if ours != Some(true) {
+        // Soft start is not enough — ImagePath must become TailCN's tailscaled.
+        let detail = run_service_ops(true)?;
+        match wait_daemon_reachable(16) {
+            Ok(state) => {
+                let state = if state == "NoState" || state == "Stopped" {
+                    kick_ipn().unwrap_or(state)
+                } else {
+                    state
+                };
+                let bound = match service_uses_bundled_daemon() {
+                    Some(true) => "已挂到 TailCN 内嵌内核".to_string(),
+                    Some(false) => format!(
+                        "警告：服务映像仍非内嵌内核（{}）",
+                        windows_tailscale_image_path().unwrap_or_default()
+                    ),
+                    None => "未能确认服务映像路径".to_string(),
+                };
+                return Ok(format!(
+                    "已注册并启动组网服务（状态 {state}；{bound}）。{detail} 关掉官方桌面也应能用；若需登录请点「浏览器登录」。"
+                ));
+            }
+            Err(e) => {
+                return Err(format!(
+                    "{e}\n{detail}\n可打开「services.msc」查看服务 Tailscale 是否正在运行、映像路径是否指向 TailCN\\kernel\\tailscaled.exe。"
+                ));
+            }
+        }
+    }
+
+    // Soft start first (no UAC) when we already own the service binary.
     let _ = Command::new("net")
         .args(["start", "Tailscale"])
         .output();
-    if wait_daemon_reachable(4).is_ok() {
-        return Ok("已启动组网服务".into());
+    if let Ok(state) = wait_daemon_reachable(4) {
+        let state = if state == "NoState" || state == "Stopped" {
+            kick_ipn().unwrap_or(state)
+        } else {
+            state
+        };
+        return Ok(format!("已启动组网服务（{state}）"));
     }
 
     let detail = run_service_ops(true)?;
     match wait_daemon_reachable(12) {
-        Ok(state) => Ok(format!(
-            "已用内嵌内核注册并启动组网服务（状态 {state}）。{detail}"
-        )),
+        Ok(state) => {
+            let state = if state == "NoState" || state == "Stopped" {
+                kick_ipn().unwrap_or(state)
+            } else {
+                state
+            };
+            Ok(format!(
+                "已用内嵌内核注册并启动组网服务（状态 {state}）。{detail}"
+            ))
+        }
         Err(e) => Err(format!(
             "{e}\n{detail}\n可打开「services.msc」查看服务 Tailscale 是否正在运行、映像路径是否指向 TailCN\\kernel\\tailscaled.exe。"
         )),
@@ -759,14 +950,15 @@ pub fn get_status() -> Result<StatusView, String> {
 
 pub fn set_running(want: bool) -> Result<String, String> {
     if want {
-        // Official tray Exit often leaves the Windows service down.
+        // Official tray Exit often leaves the Windows service down or still
+        // bound to the official ImagePath — reclaim bundled daemon when needed.
         let _ = wake_kernel();
-        if daemon_reachable().is_err() {
+        if daemon_reachable().is_err() || service_uses_bundled_daemon() == Some(false) {
             let _ = ensure_kernel();
         }
         run_cli(&["up"]).or_else(|e| {
             Err(format!(
-                "{e}（若刚关掉官方客户端，请先点「启动」组网服务）"
+                "{e}（若刚关掉官方客户端，请先在 TailCN 点「启动」把服务改挂到内嵌内核）"
             ))
         })
     } else {
@@ -850,17 +1042,29 @@ fn backend_state_quick() -> String {
 /// Start interactive login and return the browser AuthURL (official client flow).
 /// Does not block until the user finishes signing in.
 pub fn login() -> Result<String, String> {
-    let _ = wake_kernel();
-    if daemon_reachable().is_err() {
-        let _ = ensure_kernel();
+    // Prefer owning the Windows service — official GUI must not be required.
+    let _ = ensure_kernel();
+
+    if is_fully_logged_in() {
+        return Ok("已登录（本机已在组网中）".into());
     }
 
     let existing = read_auth_url();
     if !existing.is_empty() {
         return Ok(existing);
     }
-    if backend_state_quick() == "Running" && !load_prefs().logged_out {
-        return Ok("已登录".into());
+
+    // NoState → kick IPN so `login` can produce AuthURL without the official tray.
+    let state = backend_state_quick();
+    if state == "NoState" || state.is_empty() {
+        let _ = kick_ipn();
+        let again = read_auth_url();
+        if !again.is_empty() {
+            return Ok(again);
+        }
+        if is_fully_logged_in() {
+            return Ok("已登录（本机已在组网中）".into());
+        }
     }
 
     // `tailscale login` waits for browser auth; spawn so the UI stays responsive.
@@ -877,18 +1081,28 @@ pub fn login() -> Result<String, String> {
         .spawn()
         .map_err(|e| format!("无法发起登录：{e}"))?;
 
-    for _ in 0..40 {
-        std::thread::sleep(std::time::Duration::from_millis(250));
+    for _ in 0..60 {
+        std::thread::sleep(std::time::Duration::from_millis(400));
         let url = read_auth_url();
         if !url.is_empty() {
             return Ok(url);
         }
-        let state = backend_state_quick();
-        if state == "Running" {
-            return Ok("已登录".into());
+        if is_fully_logged_in() {
+            return Ok("已登录（本机已在组网中）".into());
         }
     }
-    Err("未能获取登录链接。请确认组网服务已启动后再试。".into())
+
+    let state = backend_state_quick();
+    let image = windows_tailscale_image_path().unwrap_or_else(|| "（未知）".into());
+    let ours = service_uses_bundled_daemon();
+    Err(format!(
+        "未能获取登录链接（当前状态 {state}；服务映像 {image}；内嵌内核={}）。请先关掉官方 Tailscale 桌面，在 TailCN 点「启动」强制改挂内嵌内核后再试「浏览器登录」。",
+        match ours {
+            Some(true) => "是",
+            Some(false) => "否",
+            None => "未知",
+        }
+    ))
 }
 
 pub fn logout() -> Result<String, String> {

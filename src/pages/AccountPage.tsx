@@ -45,7 +45,10 @@ export function AccountPage({
           <CardDescription>
             {loggedOut
               ? "已登出 / 未登录"
-              : a?.loginName || "未读取到账号信息"}
+              : a?.loginName ||
+                (status
+                  ? `未读取到账号（状态 ${status.backendState}）。若关掉官方桌面就不正常，请到顶栏点「启动」把服务改挂到 TailCN 内嵌内核，再点「浏览器登录」。`
+                  : "未读取到账号信息")}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">

@@ -48,6 +48,8 @@ export function buildAiErrorReport(input: ErrorReportInput): string {
     `- versionFile：${kernel?.versionFile || "—"}`,
     `- cliPath：${kernel?.cliPath || "—"}`,
     `- daemonPath：${kernel?.daemonPath || "—"}`,
+    `- serviceImage：${kernel?.serviceImage || "—"}`,
+    `- serviceOurs：${kernel?.serviceOurs ?? "—"}`,
     `- detail：${kernel?.detail || "—"}`,
     "",
   ];
