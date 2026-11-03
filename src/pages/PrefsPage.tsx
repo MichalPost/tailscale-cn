@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -10,6 +11,13 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import {
+  checkForUpdate,
+  getAutostart,
+  getNotifyEnabled,
+  setAutostart,
+  setNotifyEnabled,
+} from "@/lib/desktop";
 import type { StatusView } from "@/lib/tailscale";
 
 export function PrefsPage({
@@ -25,17 +33,76 @@ export function PrefsPage({
 }) {
   const p = status?.prefs;
   const [hostname, setHostname] = useState(p?.hostname || "");
+  const [autostart, setAutostartUi] = useState(false);
+  const [notify, setNotifyUi] = useState(true);
+  const [updateBusy, setUpdateBusy] = useState(false);
 
   useEffect(() => {
     setHostname(p?.hostname || "");
   }, [p?.hostname]);
 
+  useEffect(() => {
+    void getAutostart().then(setAutostartUi);
+    void getNotifyEnabled().then(setNotifyUi);
+  }, []);
+
   return (
     <div className="mx-auto max-w-3xl space-y-4">
       <header>
         <h1 className="text-xl font-semibold tracking-tight">偏好</h1>
-        <p className="text-sm text-muted-foreground">SSH、出口分享、主机名和更新选项</p>
+        <p className="text-sm text-muted-foreground">
+          桌面行为与组网开关。快捷键 Ctrl+Shift+T 显示/隐藏窗口
+        </p>
       </header>
+
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-sm">桌面</CardTitle>
+          <CardDescription>开机自启、通知与客户端更新</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          <Row
+            label="开机自动启动"
+            desc="登录 Windows 后自动运行 TailCN（驻留托盘）"
+            checked={autostart}
+            disabled={busy}
+            onChange={(v) => {
+              void setAutostart(v)
+                .then(() => setAutostartUi(v))
+                .catch((e) => toast.error(String(e)));
+            }}
+          />
+          <Row
+            label="桌面通知"
+            desc="连接状态变化时弹出系统通知"
+            checked={notify}
+            disabled={busy}
+            onChange={(v) => {
+              void setNotifyEnabled(v).then(() => setNotifyUi(v));
+            }}
+          />
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={updateBusy}
+              onClick={() => {
+                setUpdateBusy(true);
+                void checkForUpdate()
+                  .then((msg) => toast.message(msg))
+                  .catch((e) => toast.error(String(e)))
+                  .finally(() => setUpdateBusy(false));
+              }}
+            >
+              {updateBusy ? "检查中…" : "检查 TailCN 更新"}
+            </Button>
+            <span className="text-[11px] text-muted-foreground">
+              需要发布签名后才能自动更新安装包
+            </span>
+          </div>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader className="pb-2">
@@ -91,7 +158,7 @@ export function PrefsPage({
 
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-sm">自动更新</CardTitle>
+          <CardTitle className="text-sm">组网侧自动更新</CardTitle>
         </CardHeader>
         <CardContent className="space-y-2">
           <Row

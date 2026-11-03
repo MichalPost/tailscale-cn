@@ -17,16 +17,27 @@
         "width": 1040,
         "height": 720,
         "minWidth": 880,
-        "minHeight": 560
+        "minHeight": 560,
+        "visible": false,
+        "center": true
       }
     ],
     "security": {
       "csp": null
     }
   },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/MichalPost/tailscale-cn/releases/latest/download/latest.json"
+      ],
+      "dangerousInsecureTransportProtocol": false
+    }
+  },
   "bundle": {
     "active": true,
     "targets": "all",
+    "createUpdaterArtifacts": true,
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

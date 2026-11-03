@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { toast } from "sonner";
@@ -14,6 +14,7 @@ import { OverviewPage } from "@/pages/OverviewPage";
 import { PrefsPage } from "@/pages/PrefsPage";
 import { ServePage } from "@/pages/ServePage";
 import { ToolsPage } from "@/pages/ToolsPage";
+import { notify } from "@/lib/desktop";
 import { tsApi, type KernelInfo, type StatusView } from "@/lib/tailscale";
 
 const PAGE_IDS: PageId[] = [
@@ -35,6 +36,7 @@ export default function App() {
   const [kernel, setKernel] = useState<KernelInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const lastBackend = useRef<string | null>(null);
 
   const refresh = useCallback(async () => {
     setBusy(true);
@@ -42,7 +44,15 @@ export default function App() {
     try {
       const info = await tsApi.kernelInfo().catch(() => null);
       setKernel(info);
-      setStatus(await tsApi.status());
+      const next = await tsApi.status();
+      if (lastBackend.current && lastBackend.current !== next.backendState) {
+        void notify(
+          "TailCN",
+          next.backendState === "Running" ? "已连接到组网" : `状态：${next.backendState}`,
+        );
+      }
+      lastBackend.current = next.backendState;
+      setStatus(next);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setStatus(null);

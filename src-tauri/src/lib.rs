@@ -3,8 +3,9 @@ mod tailscale;
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, Emitter,
+    AppHandle, Emitter, Manager,
 };
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use tailscale::{KernelInfo, ServeStatusView, StatusView};
 
 #[tauri::command]
@@ -115,6 +116,16 @@ fn show_main(app: &AppHandle) {
     }
 }
 
+fn toggle_main(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        if window.is_visible().unwrap_or(false) {
+            let _ = window.hide();
+        } else {
+            show_main(app);
+        }
+    }
+}
+
 fn navigate(app: &AppHandle, page: &str) {
     show_main(app);
     let _ = app.emit("tray-navigate", page);
@@ -135,7 +146,7 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         }
         Err(_) => (
             "TailCN · 状态未知".into(),
-            "请先安装官方 Tailscale".into(),
+            "组网服务未就绪".into(),
             false,
         ),
     };
@@ -214,8 +225,38 @@ fn refresh_tray(app: &AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    // single-instance must be registered first.
+    let mut builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main(app);
+        }));
+    }
+
+    builder
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_store::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec!["--autostart"]),
+        ))
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    if event.state == ShortcutState::Pressed
+                        && shortcut.matches(Modifiers::CONTROL | Modifiers::SHIFT, Code::KeyT)
+                    {
+                        toggle_main(app);
+                    }
+                })
+                .build(),
+        )
         .invoke_handler(tauri::generate_handler![
             ts_probe,
             ts_status,
@@ -239,10 +280,14 @@ pub fn run() {
             ts_ensure_kernel,
         ])
         .setup(|app| {
-            // Prefer bundled open-source kernel next to the installed app.
             if let Ok(resource) = app.path().resource_dir() {
-                let kernel = resource.join("kernel");
-                tailscale::set_kernel_dir(kernel);
+                tailscale::set_kernel_dir(resource.join("kernel"));
+            }
+
+            // Global shortcut: Ctrl+Shift+T show/hide
+            let shortcut = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyT);
+            if let Err(e) = app.global_shortcut().register(shortcut) {
+                eprintln!("global shortcut register failed: {e}");
             }
 
             let menu = build_tray_menu(app.handle())?;
@@ -302,6 +347,11 @@ pub fn run() {
                     refresh_tray(&handle);
                 }
             });
+
+            // Ensure main window is shown after state restore (visible:false at create).
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+            }
 
             Ok(())
         })

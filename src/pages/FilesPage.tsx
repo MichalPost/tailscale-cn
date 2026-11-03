@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
-import { Download, Loader2, Send, Users } from "lucide-react";
+import { Download, FolderOpen, Loader2, Send, Users } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { pickDirectory, pickFiles } from "@/lib/desktop";
 import {
   Card,
   CardContent,
@@ -90,6 +92,27 @@ export function FilesPage({
             <Button
               type="button"
               size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                void pickFiles()
+                  .then((files) => {
+                    if (!files.length) return;
+                    setPathsText((prev) =>
+                      [...prev.split("\n").map((s) => s.trim()).filter(Boolean), ...files].join(
+                        "\n",
+                      ),
+                    );
+                  })
+                  .catch((e) => toast.error(String(e)))
+              }
+            >
+              <FolderOpen />
+              浏览文件
+            </Button>
+            <Button
+              type="button"
+              size="sm"
               disabled={busy}
               onClick={() => {
                 const paths = pathsText
@@ -131,11 +154,30 @@ export function FilesPage({
         <CardContent className="space-y-3">
           <div className="space-y-1.5">
             <Label>保存目录</Label>
-            <Input
-              value={recvDir}
-              onChange={(e) => setRecvDir(e.target.value)}
-              placeholder="C:\\Users\\Public\\Downloads"
-            />
+            <div className="flex flex-wrap gap-2">
+              <Input
+                className="min-w-[12rem] flex-1"
+                value={recvDir}
+                onChange={(e) => setRecvDir(e.target.value)}
+                placeholder="C:\\Users\\Public\\Downloads"
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() =>
+                  void pickDirectory()
+                    .then((d) => {
+                      if (d) setRecvDir(d);
+                    })
+                    .catch((e) => toast.error(String(e)))
+                }
+              >
+                <FolderOpen />
+                浏览
+              </Button>
+            </div>
           </div>
           <div className="space-y-1.5">
             <Label>重名冲突策略</Label>
