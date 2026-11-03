@@ -71,26 +71,35 @@ export function PrefsPage({
           <CardDescription>浅色 / 深色，或跟随系统</CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2" role="group" aria-label="外观主题">
             {(
               [
                 ["system", "跟随系统"],
                 ["light", "浅色"],
                 ["dark", "深色"],
               ] as const
-            ).map(([value, label]) => (
-              <Button
-                key={value}
-                type="button"
-                size="sm"
-                variant={themeMounted && theme === value ? "default" : "outline"}
-                className={cn(!themeMounted && "opacity-70")}
-                disabled={!themeMounted}
-                onClick={() => setTheme(value)}
-              >
-                {label}
-              </Button>
-            ))}
+            ).map(([value, label]) => {
+              const selected = themeMounted && theme === value
+              return (
+                <Button
+                  key={value}
+                  type="button"
+                  size="sm"
+                  variant={selected ? "default" : "outline"}
+                  aria-pressed={selected}
+                  className={cn(
+                    !themeMounted && "opacity-70",
+                    selected
+                      ? "ring-2 ring-primary/35 ring-offset-2 ring-offset-background"
+                      : "text-muted-foreground",
+                  )}
+                  disabled={!themeMounted}
+                  onClick={() => setTheme(value)}
+                >
+                  {label}
+                </Button>
+              )
+            })}
           </div>
         </CardContent>
       </Card>
