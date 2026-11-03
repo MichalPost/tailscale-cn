@@ -33,6 +33,18 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "resources": {
+      "resources/kernel/tailscale.exe": "kernel/tailscale.exe",
+      "resources/kernel/tailscaled.exe": "kernel/tailscaled.exe",
+      "resources/kernel/wintun.dll": "kernel/wintun.dll",
+      "resources/kernel/VERSION.txt": "kernel/VERSION.txt"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine",
+        "installerHooks": "./windows/hooks.nsh"
+      }
+    }
   }
 }

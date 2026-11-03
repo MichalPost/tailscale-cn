@@ -100,7 +100,7 @@ entities:
   - name: Prefs
     fields: [CorpDNS, RouteAll, RunSSH, ExitNodeID, ExitNodeAllowLANAccess, ShieldsUp, AdvertiseRoutes, AutoUpdate]
     written_by: { "*": user via CLI/LocalAPI }
-mvp: [总览, 设备, 出口节点, 偏好, 账号, 系统托盘, Taildrop, Serve/Funnel, Peer Relay, 管理后台入口]
+mvp: [总览, 设备, 出口节点, 偏好, 账号, 系统托盘, Taildrop, Serve/Funnel, Peer Relay, 管理后台入口, 内嵌开源内核]
 later: [Named Pipe LocalAPI]
 visual: Linear 感数据台 · 石板青绿 accent · 浅底深字 · 无紫光无玻璃拟态 · KPI 条 + 侧栏
 seam: none

@@ -5,7 +5,7 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Manager, Emitter,
 };
-use tailscale::{ServeStatusView, StatusView};
+use tailscale::{KernelInfo, ServeStatusView, StatusView};
 
 #[tauri::command]
 fn ts_probe() -> Result<String, String> {
@@ -95,6 +95,16 @@ fn ts_serve_set(target: String, funnel: bool) -> Result<String, String> {
 #[tauri::command]
 fn ts_serve_reset(funnel: bool) -> Result<String, String> {
     tailscale::serve_reset(funnel)
+}
+
+#[tauri::command]
+fn ts_kernel_info() -> KernelInfo {
+    tailscale::kernel_info()
+}
+
+#[tauri::command]
+fn ts_ensure_kernel() -> Result<String, String> {
+    tailscale::ensure_kernel()
 }
 
 fn show_main(app: &AppHandle) {
@@ -225,8 +235,16 @@ pub fn run() {
             ts_serve_status,
             ts_serve_set,
             ts_serve_reset,
+            ts_kernel_info,
+            ts_ensure_kernel,
         ])
         .setup(|app| {
+            // Prefer bundled open-source kernel next to the installed app.
+            if let Ok(resource) = app.path().resource_dir() {
+                let kernel = resource.join("kernel");
+                tailscale::set_kernel_dir(kernel);
+            }
+
             let menu = build_tray_menu(app.handle())?;
             let icon = app
                 .default_window_icon()

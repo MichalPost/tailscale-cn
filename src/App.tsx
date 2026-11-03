@@ -14,7 +14,7 @@ import { OverviewPage } from "@/pages/OverviewPage";
 import { PrefsPage } from "@/pages/PrefsPage";
 import { ServePage } from "@/pages/ServePage";
 import { ToolsPage } from "@/pages/ToolsPage";
-import { tsApi, type StatusView } from "@/lib/tailscale";
+import { tsApi, type KernelInfo, type StatusView } from "@/lib/tailscale";
 
 const PAGE_IDS: PageId[] = [
   "overview",
@@ -32,6 +32,7 @@ const PAGE_IDS: PageId[] = [
 export default function App() {
   const [page, setPage] = useState<PageId>("overview");
   const [status, setStatus] = useState<StatusView | null>(null);
+  const [kernel, setKernel] = useState<KernelInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -39,10 +40,17 @@ export default function App() {
     setBusy(true);
     setError(null);
     try {
+      const info = await tsApi.kernelInfo().catch(() => null);
+      setKernel(info);
       setStatus(await tsApi.status());
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setStatus(null);
+      try {
+        setKernel(await tsApi.kernelInfo());
+      } catch {
+        /* ignore */
+      }
     } finally {
       setBusy(false);
     }
@@ -113,9 +121,13 @@ export default function App() {
             status={status}
             busy={busy}
             error={error}
+            kernel={kernel}
             onRefresh={() => void refresh()}
             onToggle={(want) =>
               void wrap(() => tsApi.setRunning(want), want ? "已连接" : "已断开")
+            }
+            onEnsureKernel={() =>
+              void wrap(() => tsApi.ensureKernel(), "组网服务已就绪")
             }
           />
         ) : null}
@@ -250,7 +262,7 @@ export default function App() {
             }}
           />
         ) : null}
-        {page === "about" ? <AboutPage status={status} /> : null}
+        {page === "about" ? <AboutPage status={status} kernel={kernel} /> : null}
       </AppShell>
       <Toaster richColors position="top-center" />
     </>

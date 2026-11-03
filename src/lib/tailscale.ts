@@ -84,6 +84,15 @@ export interface ServeStatusView {
   summary: string;
 }
 
+export interface KernelInfo {
+  bundled: boolean;
+  cliPath: string;
+  daemonPath: string;
+  versionFile: string;
+  ready: boolean;
+  detail: string;
+}
+
 export function pathKindLabel(kind?: string) {
   switch (kind) {
     case "self":
@@ -159,4 +168,6 @@ export const tsApi = {
   serveSet: (target: string, funnel: boolean) =>
     invoke<string>("ts_serve_set", { target, funnel }),
   serveReset: (funnel: boolean) => invoke<string>("ts_serve_reset", { funnel }),
+  kernelInfo: () => invoke<KernelInfo>("ts_kernel_info"),
+  ensureKernel: () => invoke<string>("ts_ensure_kernel"),
 };

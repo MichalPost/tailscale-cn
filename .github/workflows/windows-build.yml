@@ -60,8 +60,10 @@ jobs:
             - 桌面版本号：`${{ steps.version.outputs.desktop_version }}`
             - 提交：`${{ github.sha }}`
             - 产物：Windows NSIS (`.exe`) / MSI
+            - 内嵌开源组网服务（tailscale / tailscaled / wintun），安装时注册系统服务
 
             > 未代码签名。SmartScreen 可能拦截：更多信息 → 仍要运行。
+            > 安装需管理员权限；装好后打开 TailCN 即可登录使用，无需再装官方客户端。
           draft: true
           prerelease: false
 
@@ -83,6 +85,12 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
+
+      - name: 安装 Go（编译开源内核）
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+          cache: false
 
       - name: Rust 缓存
         uses: Swatinem/rust-cache@v2
@@ -109,6 +117,13 @@ jobs:
             );
             console.log('Injected version', v);
           "
+
+      - name: 准备开源组网内核
+        shell: bash
+        run: |
+          chmod +x scripts/prepare-windows-kernel.sh
+          ./scripts/prepare-windows-kernel.sh
+          ls -la src-tauri/resources/kernel
 
       - name: 安装前端依赖
         run: bun install --frozen-lockfile

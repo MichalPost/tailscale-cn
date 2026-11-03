@@ -1,8 +1,57 @@
-//! Tailscale 本机桥接：CLI 优先（跨平台）；Windows 后续可换 Named Pipe LocalAPI。
+//! Tailscale 本机桥接：优先使用安装包内嵌的开源 CLI / 守护进程。
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
+
+static KERNEL_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn set_kernel_dir(dir: PathBuf) {
+    let _ = KERNEL_DIR.set(dir);
+}
+
+fn kernel_dir() -> Option<&'static PathBuf> {
+    KERNEL_DIR.get()
+}
+
+fn cli_program() -> PathBuf {
+    if let Some(dir) = kernel_dir() {
+        #[cfg(windows)]
+        let bundled = dir.join("tailscale.exe");
+        #[cfg(not(windows))]
+        let bundled = dir.join("tailscale");
+        if bundled.is_file() && bundled.metadata().map(|m| m.len() > 64).unwrap_or(false) {
+            return bundled;
+        }
+    }
+    PathBuf::from("tailscale")
+}
+
+fn daemon_program() -> Option<PathBuf> {
+    let dir = kernel_dir()?;
+    #[cfg(windows)]
+    let bundled = dir.join("tailscaled.exe");
+    #[cfg(not(windows))]
+    let bundled = dir.join("tailscaled");
+    if bundled.is_file() && bundled.metadata().map(|m| m.len() > 64).unwrap_or(false) {
+        Some(bundled)
+    } else {
+        None
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct KernelInfo {
+    pub bundled: bool,
+    pub cli_path: String,
+    pub daemon_path: String,
+    pub version_file: String,
+    pub ready: bool,
+    pub detail: String,
+}
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -93,7 +142,8 @@ pub struct ServeStatusView {
 }
 
 fn run_cli(args: &[&str]) -> Result<String, String> {
-    let mut cmd = Command::new("tailscale");
+    let program = cli_program();
+    let mut cmd = Command::new(&program);
     cmd.args(args);
     #[cfg(windows)]
     {
@@ -101,9 +151,12 @@ fn run_cli(args: &[&str]) -> Result<String, String> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    let out = cmd
-        .output()
-        .map_err(|e| format!("无法执行 tailscale：{e}。请先安装官方客户端并确保 CLI 在 PATH 中。"))?;
+    let out = cmd.output().map_err(|e| {
+        format!(
+            "无法执行 {}：{e}。若刚安装，请用管理员权限重装一次，或点击「安装组网服务」。",
+            program.display()
+        )
+    })?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -116,6 +169,107 @@ fn run_cli(args: &[&str]) -> Result<String, String> {
         });
     }
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+pub fn kernel_info() -> KernelInfo {
+    let cli = cli_program();
+    let daemon = daemon_program();
+    let bundled = daemon.is_some()
+        || (cli.is_absolute()
+            && cli
+                .metadata()
+                .map(|m| m.len() > 64)
+                .unwrap_or(false));
+    let version_file = kernel_dir()
+        .map(|d| d.join("VERSION.txt"))
+        .filter(|p| p.is_file())
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let probe = probe();
+    let ready = probe.is_ok();
+    KernelInfo {
+        bundled,
+        cli_path: cli.display().to_string(),
+        daemon_path: daemon
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default(),
+        version_file,
+        ready,
+        detail: match probe {
+            Ok(v) => format!("可用 · {}", v.lines().next().unwrap_or("ok")),
+            Err(e) => e,
+        },
+    }
+}
+
+/// Install/start the bundled open-source daemon as the Windows "Tailscale" service.
+pub fn ensure_kernel() -> Result<String, String> {
+    #[cfg(not(windows))]
+    {
+        return Err("当前仅 Windows 安装包内嵌组网服务".into());
+    }
+    #[cfg(windows)]
+    {
+        ensure_kernel_windows()
+    }
+}
+
+#[cfg(windows)]
+fn ensure_kernel_windows() -> Result<String, String> {
+    // If CLI already works, we are done.
+    if probe().is_ok() {
+        return Ok("组网服务已可用".into());
+    }
+
+    let daemon = daemon_program().ok_or_else(|| {
+        "安装包内未找到组网服务文件。请重新安装 TailCN（完整安装包）。".to_string()
+    })?;
+
+    // Try starting existing service first (no elevation needed if already installed).
+    let _ = Command::new("net")
+        .args(["start", "Tailscale"])
+        .output();
+    if probe().is_ok() {
+        return Ok("已启动组网服务".into());
+    }
+
+    // Elevate: install-system-daemon then start.
+    let daemon_str = daemon.display().to_string().replace('\'', "''");
+    let ps = format!(
+        "$p = Start-Process -FilePath '{daemon_str}' -ArgumentList 'install-system-daemon' -Verb RunAs -Wait -PassThru; \
+         if ($p.ExitCode -ne 0 -and $p.ExitCode -ne $null) {{ exit $p.ExitCode }}; \
+         Start-Process -FilePath 'net.exe' -ArgumentList 'start','Tailscale' -Verb RunAs -Wait; \
+         exit 0"
+    );
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps])
+        .output()
+        .map_err(|e| format!("无法提权安装服务：{e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        return Err(format!(
+            "安装组网服务失败（需要管理员权限）。{} {}",
+            err.trim(),
+            stdout.trim()
+        ));
+    }
+
+    // Give the service a moment, then probe.
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    if probe().is_ok() {
+        Ok("组网服务已安装并启动".into())
+    } else {
+        Err("服务已尝试安装，但暂时还读不到状态。请重启应用后再试，或注销后重新登录 Windows。".into())
+    }
+}
+
+#[allow(dead_code)]
+fn path_exists(p: &Path) -> bool {
+    p.is_file()
 }
 
 fn classify_path(

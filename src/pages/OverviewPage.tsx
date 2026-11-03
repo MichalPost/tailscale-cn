@@ -1,22 +1,29 @@
+import { Loader2 } from "lucide-react";
 import { ConclusionStrip } from "@/components/ConclusionStrip";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import type { StatusView } from "@/lib/tailscale";
+import type { KernelInfo, StatusView } from "@/lib/tailscale";
 
 export function OverviewPage({
   status,
   busy,
   error,
+  kernel,
   onRefresh,
   onToggle,
+  onEnsureKernel,
 }: {
   status: StatusView | null;
   busy: boolean;
   error: string | null;
+  kernel: KernelInfo | null;
   onRefresh: () => void;
   onToggle: (want: boolean) => void;
+  onEnsureKernel: () => void;
 }) {
   const sum = status?.pathSummary;
+  const needKernel = !status || (kernel && !kernel.ready);
 
   return (
     <div className="mx-auto max-w-4xl space-y-4">
@@ -34,16 +41,21 @@ export function OverviewPage({
         onToggle={onToggle}
       />
 
-      {error ? (
-        <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-          {error}
-        </div>
-      ) : null}
-
-      {!status && !error ? (
+      {needKernel ? (
         <Card>
-          <CardContent className="py-6 text-sm text-muted-foreground">
-            还读不到状态。请先安装 Tailscale，再点「刷新」。
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 py-4">
+            <div className="space-y-1 text-sm">
+              <p className="font-medium">组网服务未就绪</p>
+              <p className="text-muted-foreground">
+                {error ||
+                  kernel?.detail ||
+                  "安装包已包含组网组件。若首次使用，请允许管理员权限安装服务。"}
+              </p>
+            </div>
+            <Button type="button" size="sm" disabled={busy} onClick={onEnsureKernel}>
+              {busy ? <Loader2 className="animate-spin" /> : null}
+              安装 / 启动组网服务
+            </Button>
           </CardContent>
         </Card>
       ) : null}
@@ -53,9 +65,7 @@ export function OverviewPage({
         <Kpi label="常用中继区" value={status?.selfRelay || "—"} />
         <Kpi
           label="域名后缀"
-          value={
-            status?.magicDnsSuffix ? `*.${status.magicDnsSuffix}` : "—"
-          }
+          value={status?.magicDnsSuffix ? `*.${status.magicDnsSuffix}` : "—"}
         />
         <Kpi
           label="版本"
