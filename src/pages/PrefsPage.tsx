@@ -19,19 +19,26 @@ import {
   setAutostart,
   setNotifyEnabled,
 } from "@/lib/desktop";
-import type { StatusView } from "@/lib/tailscale";
+import { needsKernelHelp } from "@/components/KernelBanner";
+import type { KernelInfo, StatusView } from "@/lib/tailscale";
 import { segmentedClass } from "@/lib/segmented";
 
 export function PrefsPage({
   status,
   busy,
+  kernel,
   onPref,
   onStringPref,
+  onStartKernel,
+  onStopKernel,
 }: {
   status: StatusView | null;
   busy: boolean;
+  kernel: KernelInfo | null;
   onPref: (flag: string, value: boolean) => void;
   onStringPref: (flag: string, value: string) => void;
+  onStartKernel: () => void;
+  onStopKernel: () => void;
 }) {
   const p = status?.prefs;
   const { theme, setTheme } = useTheme();
@@ -64,6 +71,42 @@ export function PrefsPage({
           桌面行为与组网开关。快捷键 Ctrl+Shift+T 显示/隐藏窗口
         </p>
       </header>
+
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-sm">组网服务（Windows）</CardTitle>
+          <CardDescription>
+            启动/停止系统守护进程。与总览「连接」不同：连接只是
+            up/down，服务停掉后整个 LocalAPI 都不可用。
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-muted-foreground">
+            {needsKernelHelp(status, kernel)
+              ? kernel?.detail || "服务未就绪"
+              : kernel?.detail || "服务运行中"}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              size="sm"
+              disabled={busy || !needsKernelHelp(status, kernel)}
+              onClick={onStartKernel}
+            >
+              启动服务
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy || needsKernelHelp(status, kernel)}
+              onClick={onStopKernel}
+            >
+              停止服务
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader className="pb-2">

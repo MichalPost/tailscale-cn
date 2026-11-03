@@ -125,6 +125,11 @@ fn ts_wake_kernel() -> Result<String, String> {
 }
 
 #[tauri::command]
+fn ts_stop_kernel() -> Result<String, String> {
+    tailscale::stop_kernel()
+}
+
+#[tauri::command]
 async fn api_test(auth: api::ApiAuth) -> Result<String, String> {
     api::test_auth(auth).await
 }
@@ -512,6 +517,25 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         true,
         None::<&str>,
     )?;
+    let service_up = status_view.is_some()
+        && status_view
+            .as_ref()
+            .map(|s| s.backend_state != "NoState")
+            .unwrap_or(false);
+    let start_svc = MenuItem::with_id(
+        app,
+        "kernel_start",
+        "启动组网服务",
+        !service_up,
+        None::<&str>,
+    )?;
+    let stop_svc = MenuItem::with_id(
+        app,
+        "kernel_stop",
+        "停止组网服务",
+        service_up,
+        None::<&str>,
+    )?;
     let sep2 = PredefinedMenuItem::separator(app)?;
 
     // —— 网络设备子菜单（在线节点快捷入口）——
@@ -706,6 +730,8 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         top.push(&login_item);
     }
     top.push(&toggle);
+    top.push(&start_svc);
+    top.push(&stop_svc);
     top.push(&sep2);
     top.push(&devices_menu);
     top.push(&exit_menu);
@@ -724,7 +750,7 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 }
 
 fn refresh_tray(app: &AppHandle) {
-    let _ = tailscale::wake_kernel();
+    // Do not auto wake here — user may have intentionally stopped the service.
     if let Ok(menu) = build_tray_menu(app) {
         if let Some(tray) = app.tray_by_id("main-tray") {
             let _ = tray.set_menu(Some(menu));
@@ -806,6 +832,7 @@ pub fn run() {
             ts_kernel_info,
             ts_ensure_kernel,
             ts_wake_kernel,
+            ts_stop_kernel,
             ts_list_profiles,
             ts_switch_profile,
             ts_remove_profile,
@@ -899,6 +926,16 @@ pub fn run() {
                                 .map(|s| s.backend_state != "Running")
                                 .unwrap_or(true);
                             let _ = tailscale::set_running(want);
+                            refresh_tray(app);
+                            let _ = app.emit("tray-refresh", ());
+                        }
+                        "kernel_start" => {
+                            let _ = tailscale::ensure_kernel();
+                            refresh_tray(app);
+                            let _ = app.emit("tray-refresh", ());
+                        }
+                        "kernel_stop" => {
+                            let _ = tailscale::stop_kernel();
                             refresh_tray(app);
                             let _ = app.emit("tray-refresh", ());
                         }

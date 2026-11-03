@@ -210,6 +210,8 @@ export const tsApi = {
   kernelInfo: () => invoke<KernelInfo>("ts_kernel_info"),
   ensureKernel: () => invoke<string>("ts_ensure_kernel"),
   wakeKernel: () => invoke<string>("ts_wake_kernel"),
+  /** Stop Windows Tailscale service (daemon). Not the same as setRunning(false). */
+  stopKernel: () => invoke<string>("ts_stop_kernel"),
   listProfiles: () => invoke<ProfileView[]>("ts_list_profiles"),
   switchProfile: (id: string) => invoke<string>("ts_switch_profile", { id }),
   removeProfile: (id: string) => invoke<string>("ts_remove_profile", { id }),

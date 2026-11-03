@@ -99,20 +99,14 @@ export default function App() {
     setBusy(true);
     setError(null);
     try {
-      let info = await tsApi.kernelInfo().catch(() => null);
+      const info = await tsApi.kernelInfo().catch(() => null);
       setKernel(info);
-      let next = await tsApi.status().catch(() => null);
-      // Official Exit / service stop → status fail or NoState; soft-start once then retry.
-      if (!next || next.backendState === "NoState" || (info != null && !info.ready)) {
-        await tsApi.wakeKernel().catch(() => null);
-        info = await tsApi.kernelInfo().catch(() => null);
-        setKernel(info);
-        next = await tsApi.status().catch(() => null);
-      }
+      const next = await tsApi.status().catch(() => null);
+      // Do not auto-wake here: user may have clicked「停止」; start only via banner / 偏好 / 托盘.
       if (!next) {
         throw new Error(
           info?.detail ||
-            "读不到组网状态。关掉官方客户端后若断连，请到总览点「启动组网服务」。",
+            "读不到组网状态。可在顶栏或「偏好」点「启动」组网服务。",
         );
       }
       if (lastBackend.current && lastBackend.current !== next.backendState) {
@@ -234,8 +228,11 @@ export default function App() {
           kernel={kernel}
           error={error}
           busy={busy}
-          onEnsureKernel={() =>
-            void wrap(() => tsApi.ensureKernel(), "组网服务已就绪")
+          onStartKernel={() =>
+            void wrap(() => tsApi.ensureKernel(), "组网服务已启动")
+          }
+          onStopKernel={() =>
+            void wrap(() => tsApi.stopKernel(), "组网服务已停止")
           }
         />
         <Suspense fallback={<PageFallback />}>
@@ -250,7 +247,7 @@ export default function App() {
                 wrap(() => tsApi.setRunning(want), want ? "已连接" : "已断开")
               }
               onEnsureKernel={() =>
-                void wrap(() => tsApi.ensureKernel(), "组网服务已就绪")
+                void wrap(() => tsApi.ensureKernel(), "组网服务已启动")
               }
               onLogin={browserLogin}
             />
@@ -318,11 +315,18 @@ export default function App() {
             <PrefsPage
               status={status}
               busy={busy}
+              kernel={kernel}
               onPref={(flag, value) =>
                 void wrap(() => tsApi.setPref(flag, value), `已设置 ${flag}`)
               }
               onStringPref={(flag, value) =>
                 void wrap(() => tsApi.setStringPref(flag, value), `已保存 ${flag}`)
+              }
+              onStartKernel={() =>
+                void wrap(() => tsApi.ensureKernel(), "组网服务已启动")
+              }
+              onStopKernel={() =>
+                void wrap(() => tsApi.stopKernel(), "组网服务已停止")
               }
             />
           ) : null}

@@ -246,6 +246,57 @@ pub fn wake_kernel() -> Result<String, String> {
     }
 }
 
+/// Stop the Windows Tailscale service (`net stop Tailscale`).
+/// This is the system daemon — distinct from `tailscale down` (IPN 断开但仍保服务).
+pub fn stop_kernel() -> Result<String, String> {
+    #[cfg(not(windows))]
+    {
+        return Err("当前仅 Windows 支持停止组网服务".into());
+    }
+    #[cfg(windows)]
+    {
+        stop_kernel_windows()
+    }
+}
+
+#[cfg(windows)]
+fn stop_kernel_windows() -> Result<String, String> {
+    if daemon_health().is_err() {
+        return Ok("组网服务已停止".into());
+    }
+
+    let out = Command::new("net")
+        .args(["stop", "Tailscale"])
+        .output()
+        .map_err(|e| format!("无法执行 net stop：{e}"))?;
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    if daemon_health().is_err() {
+        return Ok("已停止组网服务".into());
+    }
+
+    // Elevation fallback (service stop often needs admin).
+    let ps = "Start-Process -FilePath 'net.exe' -ArgumentList 'stop','Tailscale' -Verb RunAs -Wait; exit 0";
+    let elevated = Command::new("powershell")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps])
+        .output()
+        .map_err(|e| format!("无法提权停止服务：{e}"))?;
+    if !elevated.status.success() {
+        let err = String::from_utf8_lossy(&elevated.stderr);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        return Err(format!(
+            "停止组网服务失败（可能需要管理员权限）。{} {}",
+            err.trim(),
+            stdout.trim()
+        ));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    if daemon_health().is_err() {
+        Ok("已停止组网服务".into())
+    } else {
+        Err("已尝试停止，但服务仍在响应。请在 Windows「服务」里手动停止 Tailscale。".into())
+    }
+}
+
 /// Install/start the bundled open-source daemon as the Windows "Tailscale" service.
 /// Re-registers our bundled `tailscaled.exe` so closing the official GUI cannot strand us
 /// on a missing/official-only ImagePath.

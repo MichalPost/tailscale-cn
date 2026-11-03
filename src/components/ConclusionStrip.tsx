@@ -63,7 +63,7 @@ export function ConclusionStrip({
           </div>
           <p className="text-[11px] text-muted-foreground">
             {daemonDown
-              ? "组网服务未就绪。关掉官方客户端后常见；到下方点「启动组网服务」，或先点连接开关尝试拉起。"
+              ? "组网服务未就绪。上方可「启动 / 停止」服务；「连接」开关只做 up/down，服务停了会连不上。"
               : status
                 ? `${status.selfHost || "本机"} · ${status.selfDns || "—"}`
                 : "尚未读取本机状态"}
