@@ -1,4 +1,4 @@
-import { Loader2 } from "lucide-react";
+import { Loader2, LogIn } from "lucide-react";
 import { ConclusionStrip } from "@/components/ConclusionStrip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,7 @@ export function OverviewPage({
   onRefresh,
   onToggle,
   onEnsureKernel,
+  onLogin,
 }: {
   status: StatusView | null;
   busy: boolean;
@@ -21,9 +22,14 @@ export function OverviewPage({
   onRefresh: () => void | Promise<unknown>;
   onToggle: (want: boolean) => void | Promise<unknown>;
   onEnsureKernel: () => void;
+  onLogin: () => void;
 }) {
   const sum = status?.pathSummary;
   const needKernel = !status || (kernel && !kernel.ready);
+  const needLogin =
+    status?.backendState === "NeedsLogin" ||
+    !!status?.prefs.loggedOut ||
+    !!status?.authUrl;
 
   return (
     <div className="@container/overview mx-auto max-w-4xl space-y-4 motion-safe:animate-fade-in">
@@ -57,6 +63,23 @@ export function OverviewPage({
             <Button type="button" size="sm" disabled={busy} onClick={onEnsureKernel}>
               {busy ? <Loader2 className="animate-spin" /> : null}
               安装 / 启动组网服务
+            </Button>
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {!needKernel && needLogin ? (
+        <Card className="border-primary/30 bg-primary/5">
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 py-4">
+            <div className="space-y-1 text-sm">
+              <p className="font-medium">需要登录</p>
+              <p className="text-muted-foreground">
+                与官方客户端相同：会打开系统浏览器，在网页里用账号完成验证后，这台电脑自动加入组网。
+              </p>
+            </div>
+            <Button type="button" size="sm" disabled={busy} onClick={onLogin}>
+              {busy ? <Loader2 className="animate-spin" /> : <LogIn />}
+              浏览器登录
             </Button>
           </CardContent>
         </Card>

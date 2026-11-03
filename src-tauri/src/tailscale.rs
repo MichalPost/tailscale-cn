@@ -121,6 +121,8 @@ pub struct StatusView {
     pub path_summary: PathSummary,
     pub source: String,
     pub admin_url: String,
+    /// Browser login URL when BackendState is NeedsLogin (same flow as official client).
+    pub auth_url: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
@@ -504,6 +506,7 @@ pub fn get_status() -> Result<StatusView, String> {
     let self_online = raw.get("BackendState").and_then(|x| x.as_str()) == Some("Running");
     let path_summary = summarize(&peers, self_online);
     let admin_url = admin_console_url(&prefs.control_url);
+    let auth_url = str_field(&raw, "AuthURL");
 
     Ok(StatusView {
         backend_state: str_field(&raw, "BackendState"),
@@ -521,6 +524,7 @@ pub fn get_status() -> Result<StatusView, String> {
         path_summary,
         source: "cli".into(),
         admin_url,
+        auth_url,
     })
 }
 
@@ -584,8 +588,63 @@ pub fn ping_peer(target: &str) -> Result<String, String> {
     run_cli(&["ping", "-c", "1", "--timeout", "3s", target])
 }
 
+fn read_auth_url() -> String {
+    let Ok(text) = run_cli(&["status", "--json"]) else {
+        return String::new();
+    };
+    let Ok(v) = serde_json::from_str::<Value>(&text) else {
+        return String::new();
+    };
+    str_field(&v, "AuthURL")
+}
+
+fn backend_state_quick() -> String {
+    let Ok(text) = run_cli(&["status", "--json"]) else {
+        return String::new();
+    };
+    let Ok(v) = serde_json::from_str::<Value>(&text) else {
+        return String::new();
+    };
+    str_field(&v, "BackendState")
+}
+
+/// Start interactive login and return the browser AuthURL (official client flow).
+/// Does not block until the user finishes signing in.
 pub fn login() -> Result<String, String> {
-    run_cli(&["login"])
+    let existing = read_auth_url();
+    if !existing.is_empty() {
+        return Ok(existing);
+    }
+    if backend_state_quick() == "Running" && !load_prefs().logged_out {
+        return Ok("已登录".into());
+    }
+
+    // `tailscale login` waits for browser auth; spawn so the UI stays responsive.
+    let program = cli_program();
+    let mut cmd = Command::new(&program);
+    cmd.args(["login"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let _child = cmd
+        .spawn()
+        .map_err(|e| format!("无法发起登录：{e}"))?;
+
+    for _ in 0..40 {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let url = read_auth_url();
+        if !url.is_empty() {
+            return Ok(url);
+        }
+        let state = backend_state_quick();
+        if state == "Running" {
+            return Ok("已登录".into());
+        }
+    }
+    Err("未能获取登录链接。请确认组网服务已启动后再试。".into())
 }
 
 pub fn logout() -> Result<String, String> {

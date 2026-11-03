@@ -160,6 +160,23 @@ export default function App() {
     }
   };
 
+  const browserLogin = useCallback(() => {
+    void (async () => {
+      await wrap(() => tsApi.login());
+      // After browser opens, poll quietly until auth completes (no busy lock).
+      for (let i = 0; i < 90; i++) {
+        await new Promise((r) => setTimeout(r, 2000));
+        const s = await tsApi.status().catch(() => null);
+        if (!s) continue;
+        setStatus(s);
+        if (s.backendState === "Running" && !s.prefs.loggedOut) {
+          toast.success("登录成功，已加入组网");
+          return;
+        }
+      }
+    })();
+  }, []);
+
   const accountHint = status?.account.loginName || status?.account.displayName;
 
   return (
@@ -190,6 +207,7 @@ export default function App() {
               onEnsureKernel={() =>
                 void wrap(() => tsApi.ensureKernel(), "组网服务已就绪")
               }
+              onLogin={browserLogin}
             />
           ) : null}
           {page === "devices" ? (
@@ -326,7 +344,7 @@ export default function App() {
             <AccountPage
               status={status}
               busy={busy}
-              onLogin={() => void wrap(() => tsApi.login(), "已发起登录")}
+              onLogin={browserLogin}
               onLogout={() => void wrap(() => tsApi.logout(), "已登出")}
               onOpenAdmin={() => {
                 const url =

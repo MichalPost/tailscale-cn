@@ -32,8 +32,8 @@ export function AccountPage({
       <header>
         <h1 className="text-xl font-semibold tracking-tight">账号</h1>
         <p className="text-sm text-muted-foreground">
-          本机登录只让这台设备加入组网；管理全网设备 / DNS / 策略请到「云端管理」用 API
-          访问令牌
+          本机登录与官方客户端相同：点登录后打开系统浏览器，在网页完成身份验证。管理全网设备 /
+          DNS / 策略请到「云端管理」用访问令牌。
         </p>
       </header>
 
@@ -69,7 +69,7 @@ export function AccountPage({
           <div className="flex flex-wrap gap-2">
             <Button type="button" size="sm" disabled={busy} onClick={onLogin}>
               {busy ? <Loader2 className="animate-spin" /> : <LogIn />}
-              登录 / 重新登录
+              浏览器登录
             </Button>
             <Button
               type="button"
@@ -111,8 +111,14 @@ export function AccountPage({
         <CardContent className="space-y-2 text-sm text-muted-foreground">
           <p>
             <span className="font-medium text-foreground">本机登录：</span>
-            用浏览器完成身份验证，让这台电脑加入组网。不能用来改全网 ACL、DNS、审批设备。
+            系统浏览器打开 login.tailscale.com（或你的控制面），用 Google / Microsoft
+            等账号验证，让这台电脑加入组网。不能用来改全网 ACL、DNS、审批设备。
           </p>
+          {status?.authUrl ? (
+            <p className="break-all font-mono text-[11px] text-foreground/80">
+              当前登录链接：{status.authUrl}
+            </p>
+          ) : null}
           <p>
             <span className="font-medium text-foreground">API 访问令牌 / OAuth：</span>
             在「云端管理」填写个人访问令牌，或 OAuth 客户端 ID+密钥（信任凭证，按 scopes

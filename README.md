@@ -42,7 +42,7 @@ bun run tauri build
 - 本地设置存储、检查更新（需签名后生效）
 - 内嵌开源组网服务；托盘可操控：网络设备、出口节点（含本机出口 / 局域网访问 / auto:any）、偏好
 - 桌面页：总览 / 设备 / 出口 / 网络 / 偏好 / 文件传输 / 文件夹共享 (Taildrive) / 服务分享 / 诊断 / 账号切换
-- 登录登出、诊断（网络体检、本机 IP、Whois、Tailnet Lock、网页管理）
+- 本机登录与官方相同：系统浏览器打开网页完成身份验证；另有诊断（网络体检、本机 IP、Whois、Tailnet Lock、网页管理）
 - 浅色 / 深色主题；页面懒加载、过渡导航与乐观连接开关
 - 云端管理（[Tailscale API](https://tailscale.com/api)）：支持 API 访问令牌或 [OAuth / 信任凭证](https://tailscale.com/docs/features/oauth-clients)；设备/DNS/Split DNS/ACL 校验预览/用户角色与审批/邀请/密钥/组网设置/Webhooks/日志/Services/联系人/姿态集成/OAuth Apps；「全部 API」控制台覆盖 OpenAPI 全路径
 

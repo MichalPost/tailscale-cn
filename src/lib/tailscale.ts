@@ -77,6 +77,8 @@ export interface StatusView {
   pathSummary: PathSummary;
   source: string;
   adminUrl: string;
+  /** 需要登录时由内核给出的浏览器验证链接（与官方客户端相同） */
+  authUrl: string;
 }
 
 export interface ServeStatusView {

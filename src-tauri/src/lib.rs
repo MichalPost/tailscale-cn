@@ -47,7 +47,14 @@ fn ts_ping(target: String) -> Result<String, String> {
 
 #[tauri::command]
 fn ts_login() -> Result<String, String> {
-    tailscale::login()
+    let out = tailscale::login()?;
+    if out.starts_with("http://") || out.starts_with("https://") {
+        let _ = tauri_plugin_opener::open_url(&out, None::<&str>);
+        return Ok(
+            "已在系统浏览器打开登录页，用账号完成验证后，这台电脑会自动加入组网".into(),
+        );
+    }
+    Ok(out)
 }
 
 #[tauri::command]
@@ -426,6 +433,21 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let device = MenuItem::with_id(app, "device_info", host_label, false, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let show = MenuItem::with_id(app, "show", "打开主窗口", true, None::<&str>)?;
+    let need_login = status_view
+        .as_ref()
+        .map(|s| {
+            s.backend_state == "NeedsLogin"
+                || s.prefs.logged_out
+                || !s.auth_url.is_empty()
+        })
+        .unwrap_or(false);
+    let login_item = MenuItem::with_id(
+        app,
+        "browser_login",
+        "浏览器登录…",
+        true,
+        None::<&str>,
+    )?;
     let toggle = MenuItem::with_id(
         app,
         "toggle",
@@ -611,30 +633,28 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let sep4 = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
 
-    Menu::with_items(
-        app,
-        &[
-            &status,
-            &device,
-            &sep1,
-            &show,
-            &toggle,
-            &sep2,
-            &devices_menu,
-            &exit_menu,
-            &prefs_menu,
-            &files,
-            &drive,
-            &serve,
-            &profiles,
-            &sep3,
-            &cloud,
-            &about,
-            &admin,
-            &sep4,
-            &quit,
-        ],
-    )
+    // Build menu; insert browser login when not yet authenticated.
+    let mut top: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
+        vec![&status, &device, &sep1, &show];
+    if need_login {
+        top.push(&login_item);
+    }
+    top.push(&toggle);
+    top.push(&sep2);
+    top.push(&devices_menu);
+    top.push(&exit_menu);
+    top.push(&prefs_menu);
+    top.push(&files);
+    top.push(&drive);
+    top.push(&serve);
+    top.push(&profiles);
+    top.push(&sep3);
+    top.push(&cloud);
+    top.push(&about);
+    top.push(&admin);
+    top.push(&sep4);
+    top.push(&quit);
+    Menu::with_items(app, &top)
 }
 
 fn refresh_tray(app: &AppHandle) {
@@ -784,6 +804,17 @@ pub fn run() {
                     let id = event.id().as_ref();
                     match id {
                         "show" => show_main(app),
+                        "browser_login" => {
+                            match tailscale::login() {
+                                Ok(out) if out.starts_with("http://") || out.starts_with("https://") => {
+                                    let _ = tauri_plugin_opener::open_url(&out, None::<&str>);
+                                }
+                                Ok(_) => {}
+                                Err(_) => navigate(app, "account"),
+                            }
+                            refresh_tray(app);
+                            let _ = app.emit("tray-refresh", ());
+                        }
                         "toggle" => {
                             let want = tailscale::get_status()
                                 .map(|s| s.backend_state != "Running")
