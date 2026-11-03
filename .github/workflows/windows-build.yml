@@ -92,7 +92,7 @@ jobs:
           bun-version: ${{ env.BUN_VERSION }}
 
       - name: 缓存 Bun 依赖
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-bun-${{ env.BUN_VERSION }}-${{ hashFiles('bun.lock') }}
@@ -117,7 +117,7 @@ jobs:
       # Compile from source only when neither has this Tailscale/Wintun version.
       - name: 缓存开源组网内核产物
         id: kernel-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: src-tauri/resources/kernel
           key: oss-kernel-win-${{ env.TAILSCALE_VERSION }}-wintun-${{ env.WINTUN_VERSION }}-v2
@@ -155,7 +155,7 @@ jobs:
 
       - name: 缓存 Go 模块与编译缓存
         if: steps.kernel.outputs.ready != 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/go/pkg/mod
