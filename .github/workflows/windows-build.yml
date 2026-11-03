@@ -8,9 +8,12 @@ on:
 permissions:
   contents: write
 
+# Same branch: only the newest run proceeds. Older queued/in-progress runs are
+# cancelled with "higher priority waiting request … exists" — that is expected
+# when main is pushed repeatedly; watch the latest Actions run, not the cancelled ones.
 concurrency:
   group: release-windows-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   prepare:
