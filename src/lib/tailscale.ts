@@ -1,0 +1,139 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export type PathKind =
+  | "self"
+  | "direct"
+  | "derp"
+  | "peer-relay"
+  | "idle"
+  | "offline";
+
+export interface PeerView {
+  id: string;
+  hostname: string;
+  dnsName: string;
+  online: boolean;
+  active: boolean;
+  os: string;
+  ips: string[];
+  relay: string;
+  curAddr: string;
+  peerRelay: string;
+  pathKind: PathKind | string;
+  rxBytes: number;
+  txBytes: number;
+  exitNode: boolean;
+  exitNodeOption: boolean;
+  userName: string;
+}
+
+export interface PrefsView {
+  wantRunning: boolean;
+  corpDns: boolean;
+  routeAll: boolean;
+  runSsh: boolean;
+  shieldsUp: boolean;
+  exitNodeId: string;
+  exitNodeIp: string;
+  exitNodeAllowLanAccess: boolean;
+  advertiseRoutes: string[];
+  loggedOut: boolean;
+  hostname: string;
+  controlUrl: string;
+  autoUpdateCheck: boolean;
+  autoUpdateApply: boolean;
+}
+
+export interface AccountView {
+  loginName: string;
+  displayName: string;
+  profilePicUrl: string;
+}
+
+export interface PathSummary {
+  online: number;
+  direct: number;
+  derp: number;
+  peerRelay: number;
+  idle: number;
+  offline: number;
+}
+
+export interface StatusView {
+  backendState: string;
+  version: string;
+  selfHost: string;
+  selfDns: string;
+  selfIps: string[];
+  selfRelay: string;
+  magicDnsSuffix: string;
+  peers: PeerView[];
+  prefs: PrefsView;
+  account: AccountView;
+  pathSummary: PathSummary;
+  source: string;
+}
+
+export function pathKindLabel(kind?: string) {
+  switch (kind) {
+    case "self":
+      return "本机";
+    case "direct":
+      return "直连 P2P";
+    case "derp":
+      return "DERP 中继";
+    case "peer-relay":
+      return "Peer Relay";
+    case "idle":
+      return "未建链";
+    case "offline":
+      return "离线";
+    default:
+      return "未知";
+  }
+}
+
+export function backendStateLabel(s?: string) {
+  switch (s) {
+    case "Running":
+      return "运行中";
+    case "Stopped":
+      return "已停止";
+    case "Starting":
+      return "启动中";
+    case "NeedsLogin":
+      return "需要登录";
+    case "NeedsMachineAuth":
+      return "等待授权";
+    case "Stopping":
+      return "停止中";
+    default:
+      return s || "未知";
+  }
+}
+
+export function formatBytes(n: number) {
+  if (!n) return "0 B";
+  const u = ["B", "KB", "MB", "GB"];
+  let i = 0;
+  let v = n;
+  while (v >= 1024 && i < u.length - 1) {
+    v /= 1024;
+    i += 1;
+  }
+  return `${v < 10 && i > 0 ? v.toFixed(1) : Math.round(v)} ${u[i]}`;
+}
+
+export const tsApi = {
+  probe: () => invoke<string>("ts_probe"),
+  status: () => invoke<StatusView>("ts_status"),
+  setRunning: (want: boolean) => invoke<string>("ts_set_running", { want }),
+  setPref: (flag: string, value: boolean) =>
+    invoke<string>("ts_set_pref", { flag, value }),
+  setExitNode: (target: string | null) =>
+    invoke<string>("ts_set_exit_node", { target }),
+  ping: (target: string) => invoke<string>("ts_ping", { target }),
+  login: () => invoke<string>("ts_login"),
+  logout: () => invoke<string>("ts_logout"),
+  version: () => invoke<string>("ts_version"),
+};
