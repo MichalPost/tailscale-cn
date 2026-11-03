@@ -53,15 +53,17 @@ export function ChipInput({
           values.map((v) => (
             <Badge key={v} variant="secondary" className="gap-1 pr-1 font-normal">
               <span title={targetHintLabel(v)}>{v}</span>
-              <button
+              <Button
                 type="button"
-                className="rounded px-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
+                variant="ghost"
+                size="icon-xs"
+                className="size-5 text-muted-foreground"
                 disabled={disabled}
                 onClick={() => onChange(values.filter((x) => x !== v))}
                 aria-label={`移除 ${v}`}
               >
                 ×
-              </button>
+              </Button>
             </Badge>
           ))
         )}
@@ -93,11 +95,13 @@ export function ChipInput({
       {hints?.length ? (
         <div className="flex flex-wrap gap-1">
           {hints.map((h) => (
-            <button
+            <Button
               key={h.value + h.label}
               type="button"
+              variant="outline"
+              size="xs"
               disabled={disabled}
-              className="rounded-md border border-dashed px-1.5 py-0.5 text-[10px] text-muted-foreground hover:border-foreground/30 hover:text-foreground disabled:opacity-40"
+              className="h-auto border-dashed px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground"
               title={h.value}
               onClick={() => {
                 if (h.value.endsWith(":")) {
@@ -108,7 +112,7 @@ export function ChipInput({
               }}
             >
               {h.label}
-            </button>
+            </Button>
           ))}
         </div>
       ) : null}

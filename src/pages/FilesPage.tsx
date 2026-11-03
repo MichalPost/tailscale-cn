@@ -12,6 +12,8 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectOption } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import type { StatusView } from "@/lib/tailscale";
 
 export function FilesPage({
@@ -81,8 +83,8 @@ export function FilesPage({
           </div>
           <div className="space-y-1.5">
             <Label>本地文件路径（每行一个）</Label>
-            <textarea
-              className="min-h-24 w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+            <Textarea
+              className="min-h-24 font-mono text-xs"
               value={pathsText}
               onChange={(e) => setPathsText(e.target.value)}
               placeholder={"C:\\Users\\Public\\file.txt\nD:\\share\\photo.png"}
@@ -181,15 +183,14 @@ export function FilesPage({
           </div>
           <div className="space-y-1.5">
             <Label>重名冲突策略</Label>
-            <select
-              className="h-8 w-full rounded-lg border border-border bg-background px-2 text-sm"
+            <Select
               value={conflict}
               onChange={(e) => setConflict(e.target.value)}
             >
-              <option value="rename">重命名（推荐）</option>
-              <option value="overwrite">覆盖</option>
-              <option value="skip">跳过</option>
-            </select>
+              <SelectOption value="rename">重命名（推荐）</SelectOption>
+              <SelectOption value="overwrite">覆盖</SelectOption>
+              <SelectOption value="skip">跳过</SelectOption>
+            </Select>
           </div>
           <Button
             type="button"

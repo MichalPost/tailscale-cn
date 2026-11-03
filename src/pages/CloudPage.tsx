@@ -13,8 +13,10 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectOption } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
 import {
   clearCloudCreds,
   cloudApi,
@@ -388,10 +390,12 @@ export function CloudPage() {
               <li>
                 <span className="font-medium text-foreground">OAuth / 信任凭证：</span>
                 客户端 ID+密钥换短期令牌，可按 scopes 最小授权，适合长期放在 TailCN
-                里。详见{" "}
-                <button
+                里。                详见{" "}
+                <Button
                   type="button"
-                  className="underline underline-offset-2"
+                  variant="link"
+                  size="xs"
+                  className="h-auto px-0"
                   onClick={() =>
                     void openUrl(
                       "https://tailscale.com/docs/features/oauth-clients",
@@ -399,11 +403,13 @@ export function CloudPage() {
                   }
                 >
                   OAuth 客户端
-                </button>
+                </Button>
                 、
-                <button
+                <Button
                   type="button"
-                  className="underline underline-offset-2"
+                  variant="link"
+                  size="xs"
+                  className="h-auto px-0"
                   onClick={() =>
                     void openUrl(
                       "https://tailscale.com/docs/reference/trust-credentials",
@@ -411,7 +417,7 @@ export function CloudPage() {
                   }
                 >
                   信任凭证
-                </button>
+                </Button>
                 。
               </li>
             </ul>
@@ -528,8 +534,8 @@ export function CloudPage() {
                 </div>
                 <div className="space-y-1.5">
                   <Label>全局 DNS（每行一个）</Label>
-                  <textarea
-                    className="min-h-24 w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm"
+                  <Textarea
+                    className="min-h-24"
                     value={nsDraft}
                     onChange={(e) => setNsDraft(e.target.value)}
                   />
@@ -554,8 +560,8 @@ export function CloudPage() {
                 </div>
                 <div className="space-y-1.5">
                   <Label>搜索域（每行一个）</Label>
-                  <textarea
-                    className="min-h-20 w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm"
+                  <Textarea
+                    className="min-h-20"
                     value={searchDraft}
                     onChange={(e) => setSearchDraft(e.target.value)}
                   />
@@ -600,8 +606,8 @@ export function CloudPage() {
                       加载
                     </Button>
                   </div>
-                  <textarea
-                    className="min-h-28 w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs"
+                  <Textarea
+                    className="min-h-28 font-mono text-xs"
                     value={splitDnsDraft}
                     onChange={(e) => setSplitDnsDraft(e.target.value)}
                     spellCheck={false}
@@ -660,8 +666,8 @@ export function CloudPage() {
                     onChange={setAcl}
                   />
                 ) : (
-                  <textarea
-                    className="min-h-[22rem] w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs leading-relaxed"
+                  <Textarea
+                    className="min-h-[22rem] font-mono text-xs leading-relaxed"
                     value={acl}
                     onChange={(e) => setAcl(e.target.value)}
                     spellCheck={false}
@@ -768,8 +774,8 @@ export function CloudPage() {
                       <Badge variant={u.status === "active" ? "default" : "secondary"}>
                         {u.status || "—"}
                       </Badge>
-                      <select
-                        className="h-8 rounded-md border border-input bg-transparent px-2 text-xs"
+                      <Select
+                        className="w-auto min-w-[8rem] text-xs"
                         defaultValue={u.role || "member"}
                         disabled={busy}
                         onChange={(e) =>
@@ -788,11 +794,11 @@ export function CloudPage() {
                           "auditor",
                           "member",
                         ].map((r) => (
-                          <option key={r} value={r}>
+                          <SelectOption key={r} value={r}>
                             {r}
-                          </option>
+                          </SelectOption>
                         ))}
-                      </select>
+                      </Select>
                       <Button
                         type="button"
                         size="sm"

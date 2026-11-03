@@ -15,6 +15,7 @@ import {
   UsersRound,
 } from "lucide-react";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 export type PageId =
@@ -81,21 +82,20 @@ export function AppShell({
             const Icon = item.icon;
             const active = page === item.id;
             return (
-              <button
+              <Button
                 key={item.id}
                 type="button"
+                variant={active ? "default" : "ghost"}
                 aria-current={active ? "page" : undefined}
                 onClick={() => onPage(item.id)}
                 className={cn(
-                  "flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm transition-colors motion-safe:transition-transform motion-safe:active:scale-[0.98]",
-                  active
-                    ? "bg-primary text-primary-foreground shadow-sm"
-                    : "text-foreground/90 hover:bg-muted",
+                  "h-auto w-full justify-start gap-2 px-2.5 py-2 font-normal motion-safe:active:scale-[0.98]",
+                  !active && "text-foreground/90",
                 )}
               >
                 <Icon className="size-4 opacity-90" />
                 {item.label}
-              </button>
+              </Button>
             );
           })}
         </nav>

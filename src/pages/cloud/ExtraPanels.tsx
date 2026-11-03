@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import {
   cloudApi,
   type ApiCatalogItem,
@@ -696,10 +697,12 @@ export function AdvancedApiPanel({
           />
           <div className="max-h-40 overflow-auto rounded-md border">
             {filtered.map((c) => (
-              <button
+              <Button
                 key={`${c.method}:${c.path}`}
                 type="button"
-                className="flex w-full items-center gap-2 border-b px-2 py-1.5 text-left text-[11px] hover:bg-muted"
+                variant="ghost"
+                size="sm"
+                className="h-auto w-full justify-start gap-2 rounded-none border-b px-2 py-1.5 text-left text-[11px] font-normal"
                 onClick={() => {
                   setMethod(c.method);
                   setPath(c.path);
@@ -708,7 +711,7 @@ export function AdvancedApiPanel({
                 <span className="w-14 font-mono font-semibold">{c.method}</span>
                 <span className="text-muted-foreground">[{c.group}]</span>
                 <span className="font-mono break-all">{c.path}</span>
-              </button>
+              </Button>
             ))}
           </div>
           <div className="grid gap-2 @md/cloud:grid-cols-[8rem_1fr]">
@@ -723,8 +726,8 @@ export function AdvancedApiPanel({
           </div>
           <div className="space-y-1.5">
             <Label>请求体（可选 JSON / HuJSON）</Label>
-            <textarea
-              className="min-h-28 w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs"
+            <Textarea
+              className="min-h-28 font-mono text-xs"
               value={body}
               onChange={(e) => setBody(e.target.value)}
               spellCheck={false}

@@ -11,6 +11,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
 import { tsApi, type IpForwardHint, type StatusView } from "@/lib/tailscale";
 
 const ROUTE_PRESETS = [
@@ -126,8 +127,8 @@ export function NetworkPage({
               </Button>
             ))}
           </div>
-          <textarea
-            className="min-h-20 w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+          <Textarea
+            className="min-h-20 font-mono text-xs"
             value={routes}
             onChange={(e) => setRoutes(e.target.value)}
             placeholder="10.0.0.0/8,192.168.0.0/24"
