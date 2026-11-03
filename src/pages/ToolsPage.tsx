@@ -14,6 +14,48 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { tsApi, type StatusView } from "@/lib/tailscale";
 
+/** 从 netcheck 文本里抠出「区域 + 延迟」做简易热力条 */
+function DerpLatencyBars({ text }: { text: string }) {
+  const rows = text
+    .split("\n")
+    .map((l) => {
+      const m = l.match(
+        /([\w.-]+)\s*[-–]\s*([\d.]+)\s*ms|([\w.-]+)\s+([\d.]+)\s*ms/i,
+      );
+      if (!m) return null;
+      const region = (m[1] || m[3] || "").trim();
+      const ms = Number(m[2] || m[4]);
+      if (!region || Number.isNaN(ms)) return null;
+      return { region, ms };
+    })
+    .filter(Boolean) as Array<{ region: string; ms: number }>;
+  if (!rows.length) return null;
+  const max = Math.max(...rows.map((r) => r.ms), 1);
+  return (
+    <div className="space-y-1.5 rounded-lg border px-3 py-2">
+      <p className="text-[11px] text-muted-foreground">中继区延迟（解析自体检输出）</p>
+      {rows.slice(0, 12).map((r) => (
+        <div key={r.region} className="flex items-center gap-2 text-[11px]">
+          <span className="w-20 truncate font-mono">{r.region}</span>
+          <div className="h-2 flex-1 overflow-hidden rounded bg-muted">
+            <div
+              className={`h-full ${
+                r.ms < 80
+                  ? "bg-emerald-600"
+                  : r.ms < 180
+                    ? "bg-amber-500"
+                    : "bg-destructive"
+              }`}
+              style={{ width: `${Math.min(100, (r.ms / max) * 100)}%` }}
+            />
+          </div>
+          <span className="w-14 text-right font-mono">{r.ms.toFixed(0)} ms</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function ToolsPage({
   status,
   busy,
@@ -145,19 +187,80 @@ export function ToolsPage({
             开始检测
           </Button>
           {report ? (
-            <pre className="max-h-80 overflow-auto rounded-lg border border-border bg-muted/40 p-3 font-mono text-[11px] whitespace-pre-wrap">
-              {report}
-            </pre>
+            <>
+              <DerpLatencyBars text={report} />
+              <pre className="max-h-80 overflow-auto rounded-lg border border-border bg-muted/40 p-3 font-mono text-[11px] whitespace-pre-wrap">
+                {report}
+              </pre>
+            </>
           ) : null}
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-sm">本机信息与查询</CardTitle>
+          <CardTitle className="text-sm">本机网页管理</CardTitle>
           <CardDescription>
-            查看本机地址、设备归属、组网锁定状态，或打开本机网页管理
+            对应官方 device web interface。请先在「偏好」开启简易网页管理。
           </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Button
+            type="button"
+            size="sm"
+            disabled={busy || !status?.prefs.webclient}
+            onClick={() =>
+              void tsApi
+                .webclientUrl()
+                .then((u) => openUrl(u))
+                .catch((e) => toast.error(String(e)))
+            }
+          >
+            一键打开本机网页管理
+          </Button>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-sm">Tailnet Lock 向导</CardTitle>
+          <CardDescription>
+            查看锁定状态与签名节点说明；紧急禁用请按官方流程，本客户端不代执行破坏性操作。
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() =>
+              void tsApi
+                .lockGuide()
+                .then((g) => {
+                  setExtra(
+                    [
+                      g.enabledGuess ? "判断：可能已启用 Lock" : "判断：可能未启用 Lock",
+                      "",
+                      "—— 原始状态 ——",
+                      g.rawStatus,
+                      "",
+                      "—— 说明 ——",
+                      ...g.tips.map((t, i) => `${i + 1}. ${t}`),
+                    ].join("\n"),
+                  );
+                })
+                .catch((e) => setExtra(String(e)))
+            }
+          >
+            查看 Lock 状态与说明
+          </Button>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-sm">本机信息与查询</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="flex flex-wrap gap-2">
@@ -182,26 +285,12 @@ export function ToolsPage({
               disabled={busy}
               onClick={() =>
                 void tsApi
-                  .lockStatus()
+                  .clientUpdateCheck()
                   .then(setExtra)
                   .catch((e) => setExtra(String(e)))
               }
             >
-              Tailnet Lock 状态
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={busy || !status?.prefs.webclient}
-              onClick={() =>
-                void tsApi
-                  .webclientUrl()
-                  .then((u) => openUrl(u))
-                  .catch((e) => toast.error(String(e)))
-              }
-            >
-              打开本机网页管理
+              组网内核更新检查
             </Button>
           </div>
           <div className="flex flex-wrap gap-2">

@@ -72,6 +72,10 @@ pub struct PeerView {
     pub exit_node: bool,
     pub exit_node_option: bool,
     pub user_name: String,
+    pub tags: Vec<String>,
+    pub key_expiry: String,
+    pub expired: bool,
+    pub last_seen: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -123,6 +127,9 @@ pub struct StatusView {
     pub admin_url: String,
     /// Browser login URL when BackendState is NeedsLogin (same flow as official client).
     pub auth_url: String,
+    pub self_tags: Vec<String>,
+    pub self_key_expiry: String,
+    pub self_expired: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
@@ -310,20 +317,23 @@ fn bool_field(v: &Value, key: &str) -> bool {
     v.get(key).and_then(|x| x.as_bool()).unwrap_or(false)
 }
 
-fn map_node(v: &Value, is_self: bool, user_name: &str) -> PeerView {
-    let online = bool_field(v, "Online");
-    let active = bool_field(v, "Active");
-    let cur_addr = str_field(v, "CurAddr");
-    let peer_relay = str_field(v, "PeerRelay");
-    let ips = v
-        .get("TailscaleIPs")
+fn str_array_field(v: &Value, key: &str) -> Vec<String> {
+    v.get(key)
         .and_then(|x| x.as_array())
         .map(|arr| {
             arr.iter()
                 .filter_map(|i| i.as_str().map(|s| s.to_string()))
                 .collect()
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+fn map_node(v: &Value, is_self: bool, user_name: &str) -> PeerView {
+    let online = bool_field(v, "Online");
+    let active = bool_field(v, "Active");
+    let cur_addr = str_field(v, "CurAddr");
+    let peer_relay = str_field(v, "PeerRelay");
+    let ips = str_array_field(v, "TailscaleIPs");
     PeerView {
         id: str_field(v, "ID"),
         hostname: str_field(v, "HostName"),
@@ -341,6 +351,10 @@ fn map_node(v: &Value, is_self: bool, user_name: &str) -> PeerView {
         exit_node: bool_field(v, "ExitNode"),
         exit_node_option: bool_field(v, "ExitNodeOption"),
         user_name: user_name.to_string(),
+        tags: str_array_field(v, "Tags"),
+        key_expiry: str_field(v, "KeyExpiry"),
+        expired: bool_field(v, "Expired"),
+        last_seen: str_field(v, "LastSeen"),
     }
 }
 
@@ -511,10 +525,10 @@ pub fn get_status() -> Result<StatusView, String> {
     Ok(StatusView {
         backend_state: str_field(&raw, "BackendState"),
         version: str_field(&raw, "Version"),
-        self_host: self_view.hostname,
-        self_dns: self_view.dns_name,
-        self_ips: self_view.ips,
-        self_relay: self_view.relay,
+        self_host: self_view.hostname.clone(),
+        self_dns: self_view.dns_name.clone(),
+        self_ips: self_view.ips.clone(),
+        self_relay: self_view.relay.clone(),
         magic_dns_suffix: str_field(&raw, "MagicDNSSuffix")
             .trim_end_matches('.')
             .to_string(),
@@ -525,6 +539,9 @@ pub fn get_status() -> Result<StatusView, String> {
         source: "cli".into(),
         admin_url,
         auth_url,
+        self_tags: self_view.tags,
+        self_key_expiry: self_view.key_expiry,
+        self_expired: self_view.expired,
     })
 }
 
@@ -896,4 +913,122 @@ pub fn open_webclient_hint(status: &StatusView) -> String {
     } else {
         format!("http://{dns}:5252")
     }
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct IpForwardHint {
+    pub ok: bool,
+    pub detail: String,
+    pub steps: Vec<String>,
+}
+
+/// Windows: subnet / exit node need IP forwarding; give Chinese guidance.
+pub fn ip_forward_hint() -> IpForwardHint {
+    #[cfg(windows)]
+    {
+        let out = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                "(Get-NetIPInterface | Where-Object {$_.Forwarding -eq 'Enabled'} | Measure-Object).Count",
+            ])
+            .output();
+        let enabled = out
+            .ok()
+            .and_then(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .trim()
+                    .parse::<u32>()
+                    .ok()
+            })
+            .unwrap_or(0)
+            > 0;
+        if enabled {
+            return IpForwardHint {
+                ok: true,
+                detail: "已检测到至少一个网卡开启了 IP 转发。".into(),
+                steps: vec![],
+            };
+        }
+        return IpForwardHint {
+            ok: false,
+            detail: "本机尚未开启 IP 转发。作为子网路由器或出口节点时，局域网设备流量可能无法正确转发。".into(),
+            steps: vec![
+                "以管理员打开 PowerShell。".into(),
+                "执行：Set-NetIPInterface -Forwarding Enabled".into(),
+                "或在「注册表」启用 IPEnableRouter 后重启（企业环境请按 IT 规范操作）。".into(),
+                "保存「分享本机子网」或开启「本机出口」后，还须在管理后台批准路由。".into(),
+            ],
+        };
+    }
+    #[cfg(not(windows))]
+    {
+        IpForwardHint {
+            ok: false,
+            detail: "当前非 Windows 构建：请在系统中确认已开启 IP 转发（如 net.ipv4.ip_forward=1）。".into(),
+            steps: vec![
+                "Linux：sysctl -w net.ipv4.ip_forward=1".into(),
+                "持久化请写入 /etc/sysctl.conf".into(),
+            ],
+        }
+    }
+}
+
+/// Resolve MagicDNS / query via CLI when available; fallback to ping.
+pub fn dns_query(name: String) -> Result<String, String> {
+    let n = name.trim();
+    if n.is_empty() {
+        return Err("请填写要解析的名字（如设备.尾巴域名）".into());
+    }
+    if let Ok(out) = run_cli(&["dns", "query", n]) {
+        if !out.trim().is_empty() {
+            return Ok(out);
+        }
+    }
+    // Fallback: whois often shows identity; ping proves reachability on MagicDNS.
+    let who = whois(n.to_string()).unwrap_or_default();
+    let ping = ping_peer(n).unwrap_or_default();
+    Ok(format!(
+        "DNS 专用查询不可用，改用身份查询 + 连通测试：\n\n—— whois ——\n{}\n\n—— ping ——\n{}",
+        who.trim(),
+        ping.trim()
+    ))
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct LockGuide {
+    pub raw_status: String,
+    pub enabled_guess: bool,
+    pub tips: Vec<String>,
+}
+
+pub fn lock_guide() -> LockGuide {
+    let raw = lock_status().unwrap_or_default();
+    let lower = raw.to_lowercase();
+    let enabled_guess = lower.contains("enabled")
+        || lower.contains("locked")
+        || raw.contains("已启用")
+        || (raw.contains("Signing") && !lower.contains("not enabled"));
+    LockGuide {
+        raw_status: raw,
+        enabled_guess,
+        tips: vec![
+            "Tailnet Lock 用签名节点保证只有受信任设备能加入组网。".into(),
+            "日常：在管理后台或「lock status」确认签名节点健康。".into(),
+            "紧急：若所有签名节点丢失，需按官方「disable lock / recovery」流程，可能影响新设备入网——操作前备份密钥。".into(),
+            "本客户端只做状态查看与中文说明，不代为执行破坏性 lock disable。".into(),
+        ],
+    }
+}
+
+pub fn client_update_check() -> Result<String, String> {
+    // Prefer JSON/check flags when present; fall back to plain update help text.
+    run_cli(&["update", "--check"]).or_else(|_| {
+        Ok(
+            "当前 CLI 不支持 update --check。组网内核更新请用「偏好 → 组网侧自动更新」，或重装带新内核的 TailCN 安装包。TailCN 界面更新走「关于 / 检查更新」。"
+                .into(),
+        )
+    })
 }

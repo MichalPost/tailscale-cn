@@ -1163,7 +1163,30 @@ function DeviceCard({
               )}
               {device.updateAvailable ? <Badge variant="outline">有更新</Badge> : null}
               {device.isExternal ? <Badge variant="outline">共享接入</Badge> : null}
+              {device.keyExpiryDisabled ? (
+                <Badge variant="outline">密钥不过期</Badge>
+              ) : device.expires ? (
+                <Badge variant="secondary">
+                  {(() => {
+                    const t = Date.parse(device.expires);
+                    if (Number.isNaN(t)) return "有到期";
+                    const days = Math.ceil((t - Date.now()) / 86400000);
+                    if (days < 0) return "密钥已过期";
+                    if (days <= 14) return `密钥 ${days} 天后到期`;
+                    return `到期 ${device.expires.slice(0, 10)}`;
+                  })()}
+                </Badge>
+              ) : null}
             </div>
+            {(device.tags || []).length ? (
+              <div className="flex flex-wrap gap-1">
+                {device.tags.map((t) => (
+                  <Badge key={t} variant="outline" className="font-mono text-[10px]">
+                    {t}
+                  </Badge>
+                ))}
+              </div>
+            ) : null}
             <p className="text-[11px] text-muted-foreground">
               {device.user || "—"} · {device.os || "—"} ·{" "}
               {device.addresses.filter((a) => a.includes(".")).join(", ") || "无 IP"}

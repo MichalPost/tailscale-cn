@@ -58,6 +58,25 @@ export function AboutPage({
           </div>
         </CardContent>
       </Card>
+
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-sm">更新说明</CardTitle>
+          <CardDescription>
+            组网内核 ≠ TailCN 界面，请分别更新
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-2 text-sm text-muted-foreground">
+          <p>
+            <span className="font-medium text-foreground">组网内核：</span>
+            偏好里的「组网侧检查/自动安装」，或安装带新内核的 TailCN 完整包；诊断页也可跑内核更新检查。
+          </p>
+          <p>
+            <span className="font-medium text-foreground">TailCN 桌面：</span>
+            偏好 / 关于中的「检查 TailCN 更新」（需发布签名）。只升级界面不会自动换成新内核。
+          </p>
+        </CardContent>
+      </Card>
     </div>
   );
 }

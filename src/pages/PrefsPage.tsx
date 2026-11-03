@@ -144,16 +144,33 @@ export function PrefsPage({
 
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-sm">功能开关</CardTitle>
+          <CardTitle className="text-sm">Tailscale SSH</CardTitle>
+          <CardDescription>
+            开启后，组网内设备可用「ssh 用户@本机尾巴名」登录，无需本机开 22
+            端口到公网。访问策略里的 SSH 规则与网络放行仍须在云端配置。
+          </CardDescription>
         </CardHeader>
         <CardContent className="space-y-2">
           <Row
-            label="启用 SSH"
-            desc="允许组网内设备用 SSH 连到本机"
+            label="接受 SSH 会话"
+            desc="本机作为 SSH 服务端；会话由组网加密承载"
             checked={!!p?.runSsh}
             disabled={busy}
             onChange={(v) => onPref("ssh", v)}
           />
+          <p className="text-[11px] text-muted-foreground">
+            示例：ssh 你的系统用户@{p?.hostname || "本机名"}.
+            {status?.magicDnsSuffix || "尾巴域名"}。谁能连、用哪个系统用户，看「云端管理 →
+            访问策略 → SSH」。
+          </p>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-sm">功能开关</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-2">
           <Row
             label="分享为本机出口"
             desc="让别人可以把流量从你这台机器出去（需管理后台允许）"
@@ -163,7 +180,7 @@ export function PrefsPage({
           />
           <Row
             label="开启简易网页管理"
-            desc="在组网内用浏览器打开本机管理页"
+            desc="在组网内用浏览器打开本机管理页（端口 5252）"
             checked={!!p?.webclient}
             disabled={busy}
             onChange={(v) => onPref("webclient", v)}
@@ -196,23 +213,43 @@ export function PrefsPage({
 
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-sm">组网侧自动更新</CardTitle>
+          <CardTitle className="text-sm">两类更新，别混</CardTitle>
+          <CardDescription>
+            <span className="text-foreground">组网内核</span>
+            （tailscaled）由下方开关或重装带新内核的安装包更新；
+            <span className="text-foreground">TailCN 桌面壳</span>
+            走「关于」或本页的检查安装包更新。
+          </CardDescription>
         </CardHeader>
         <CardContent className="space-y-2">
           <Row
-            label="检查更新"
-            desc="有新版本时提醒"
+            label="组网侧：检查更新"
+            desc="内核有新版本时提醒（open-source CLI）"
             checked={!!p?.autoUpdateCheck}
             disabled={busy}
             onChange={(v) => onPref("update-check", v)}
           />
           <Row
-            label="自动安装更新"
-            desc="发现新版本后自动更新"
+            label="组网侧：自动安装"
+            desc="发现内核新版本后自动更新"
             checked={!!p?.autoUpdateApply}
             disabled={busy}
             onChange={(v) => onPref("auto-update", v)}
           />
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={updateBusy}
+            onClick={() => {
+              setUpdateBusy(true);
+              void checkForUpdate()
+                .then((m) => toast.message(m))
+                .finally(() => setUpdateBusy(false));
+            }}
+          >
+            检查 TailCN 安装包更新
+          </Button>
         </CardContent>
       </Card>
     </div>

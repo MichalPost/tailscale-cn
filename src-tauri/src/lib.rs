@@ -8,7 +8,9 @@ use tauri::{
     AppHandle, Emitter, Manager,
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
-use tailscale::{DriveShareView, KernelInfo, ProfileView, ServeStatusView, StatusView};
+use tailscale::{
+    DriveShareView, IpForwardHint, KernelInfo, LockGuide, ProfileView, ServeStatusView, StatusView,
+};
 
 #[tauri::command]
 fn ts_probe() -> Result<String, String> {
@@ -375,6 +377,26 @@ fn ts_whois(target: String) -> Result<String, String> {
 fn ts_webclient_url() -> Result<String, String> {
     let s = tailscale::get_status()?;
     Ok(tailscale::open_webclient_hint(&s))
+}
+
+#[tauri::command]
+fn ts_ip_forward_hint() -> IpForwardHint {
+    tailscale::ip_forward_hint()
+}
+
+#[tauri::command]
+fn ts_dns_query(name: String) -> Result<String, String> {
+    tailscale::dns_query(name)
+}
+
+#[tauri::command]
+fn ts_lock_guide() -> LockGuide {
+    tailscale::lock_guide()
+}
+
+#[tauri::command]
+fn ts_client_update_check() -> Result<String, String> {
+    tailscale::client_update_check()
 }
 
 fn show_main(app: &AppHandle) {
@@ -749,6 +771,10 @@ pub fn run() {
             ts_ip_addrs,
             ts_whois,
             ts_webclient_url,
+            ts_ip_forward_hint,
+            ts_dns_query,
+            ts_lock_guide,
+            ts_client_update_check,
             api_test,
             api_list_devices,
             api_delete_device,

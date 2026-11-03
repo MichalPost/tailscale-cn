@@ -14,7 +14,12 @@ import { AppShell, type PageId } from "@/components/AppShell";
 import { PageFallback } from "@/components/PageFallback";
 import { Toaster } from "@/components/ui/sonner";
 import { notify } from "@/lib/desktop";
-import { tsApi, type KernelInfo, type StatusView } from "@/lib/tailscale";
+import {
+  keyExpiryLabel,
+  tsApi,
+  type KernelInfo,
+  type StatusView,
+} from "@/lib/tailscale";
 
 const OverviewPage = lazy(() =>
   import("@/pages/OverviewPage").then((m) => ({ default: m.OverviewPage })),
@@ -80,6 +85,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const lastBackend = useRef<string | null>(null);
+  const expiryNotified = useRef(false);
 
   const goPage = useCallback((next: PageId) => {
     startNavTransition(() => {
@@ -101,6 +107,11 @@ export default function App() {
         );
       }
       lastBackend.current = next.backendState;
+      const exp = keyExpiryLabel(next.selfKeyExpiry, next.selfExpired);
+      if (exp && !expiryNotified.current) {
+        expiryNotified.current = true;
+        void notify("本机密钥提醒", exp);
+      }
       setStatus(next);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -223,6 +234,7 @@ export default function App() {
               onUseExit={(t) =>
                 void wrap(() => tsApi.setExitNode(t), `已设置出口 ${t}`)
               }
+              onOpenCloud={() => goPage("cloud")}
             />
           ) : null}
           {page === "exit" ? (

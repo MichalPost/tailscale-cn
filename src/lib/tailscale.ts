@@ -25,6 +25,10 @@ export interface PeerView {
   exitNode: boolean;
   exitNodeOption: boolean;
   userName: string;
+  tags: string[];
+  keyExpiry: string;
+  expired: boolean;
+  lastSeen: string;
 }
 
 export interface PrefsView {
@@ -79,6 +83,21 @@ export interface StatusView {
   adminUrl: string;
   /** 需要登录时由内核给出的浏览器验证链接（与官方客户端相同） */
   authUrl: string;
+  selfTags: string[];
+  selfKeyExpiry: string;
+  selfExpired: boolean;
+}
+
+export interface IpForwardHint {
+  ok: boolean;
+  detail: string;
+  steps: string[];
+}
+
+export interface LockGuide {
+  rawStatus: string;
+  enabledGuess: boolean;
+  tips: string[];
 }
 
 export interface ServeStatusView {
@@ -199,4 +218,22 @@ export const tsApi = {
   ipAddrs: () => invoke<string>("ts_ip_addrs"),
   whois: (target: string) => invoke<string>("ts_whois", { target }),
   webclientUrl: () => invoke<string>("ts_webclient_url"),
+  ipForwardHint: () => invoke<IpForwardHint>("ts_ip_forward_hint"),
+  dnsQuery: (name: string) => invoke<string>("ts_dns_query", { name }),
+  lockGuide: () => invoke<LockGuide>("ts_lock_guide"),
+  clientUpdateCheck: () => invoke<string>("ts_client_update_check"),
 };
+
+/** 密钥到期倒计时文案 */
+export function keyExpiryLabel(iso?: string, expired?: boolean): string | null {
+  if (expired) return "密钥已过期";
+  if (!iso) return null;
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return iso;
+  const days = Math.ceil((t - Date.now()) / (24 * 3600 * 1000));
+  if (days < 0) return "密钥已过期";
+  if (days === 0) return "密钥今天到期";
+  if (days <= 14) return `密钥约 ${days} 天后到期`;
+  if (days <= 60) return `密钥约 ${Math.ceil(days / 7)} 周后到期`;
+  return null;
+}

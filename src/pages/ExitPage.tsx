@@ -35,10 +35,20 @@ export function ExitPage({
       <header>
         <h1 className="text-xl font-semibold tracking-tight">出口节点</h1>
         <p className="text-sm text-muted-foreground">
-          选择组网内设备当上网出口；也可让本机提供出口。官方客户端里的 Locations /
-          Mullvad 属于商业附加能力，开源内核不含。
+          选择组网内设备当上网出口；也可让本机提供出口。官方 Locations / Mullvad
+          为商业能力，开源内核不含。
         </p>
       </header>
+
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-sm">选用方式说明</CardTitle>
+          <CardDescription>
+            「自动选择」会在可用出口中挑一个；若管理员在策略里配置了强制出口（mandatory
+            exit），本机可能无法自行清除。智能推荐基于延迟建议，不强制锁定。
+          </CardDescription>
+        </CardHeader>
+      </Card>
 
       <Card>
         <CardHeader className="pb-2">
@@ -68,7 +78,7 @@ export function ExitPage({
             disabled={busy}
             onClick={() => onSetExit("auto:any")}
           >
-            自动选择 (auto:any)
+            自动选择出口
           </Button>
           <Button
             type="button"
@@ -80,7 +90,7 @@ export function ExitPage({
             智能推荐出口
           </Button>
           <div className="flex items-center gap-2 rounded-lg border border-border px-3 py-1.5">
-            <Label className="text-xs">允许局域网访问</Label>
+            <Label className="text-xs">允许访问局域网</Label>
             <Switch
               checked={!!status?.prefs.exitNodeAllowLanAccess}
               disabled={busy}
