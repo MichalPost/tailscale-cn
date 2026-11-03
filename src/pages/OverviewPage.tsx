@@ -28,6 +28,7 @@ export function OverviewPage({
   const needLogin =
     !needsKernelHelp(status, kernel) &&
     (backend === "NeedsLogin" ||
+      backend === "NoState" ||
       !!status?.prefs.loggedOut ||
       !!status?.authUrl);
 

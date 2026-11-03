@@ -178,7 +178,7 @@ export function backendStateLabel(s?: string) {
     case "Stopping":
       return "停止中";
     case "NoState":
-      return "服务未就绪";
+      return "已启动·未连接";
     default:
       return s || "未知";
   }

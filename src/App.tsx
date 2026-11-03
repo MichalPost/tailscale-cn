@@ -263,7 +263,11 @@ export default function App() {
           error={null}
           busy={busy}
           onStartKernel={() =>
-            void wrap(() => tsApi.ensureKernel(), "组网服务已启动", "启动组网服务")
+            void wrap(
+              () => tsApi.ensureKernel(),
+              "组网服务已启动。若显示「未连接」，请打开「连接」或浏览器登录",
+              "启动组网服务",
+            )
           }
           onStopKernel={() =>
             void wrap(() => tsApi.stopKernel(), "组网服务已停止", "停止组网服务")
@@ -281,7 +285,11 @@ export default function App() {
                 wrap(() => tsApi.setRunning(want), want ? "已连接" : "已断开")
               }
               onEnsureKernel={() =>
-                void wrap(() => tsApi.ensureKernel(), "组网服务已启动")
+                void wrap(
+                  () => tsApi.ensureKernel(),
+                  "组网服务已启动。若显示「未连接」，请打开「连接」或浏览器登录",
+                  "启动组网服务",
+                )
               }
               onLogin={browserLogin}
             />
@@ -357,10 +365,18 @@ export default function App() {
                 void wrap(() => tsApi.setStringPref(flag, value), `已保存 ${flag}`)
               }
               onStartKernel={() =>
-                void wrap(() => tsApi.ensureKernel(), "组网服务已启动")
+                void wrap(
+                  () => tsApi.ensureKernel(),
+                  "组网服务已启动。若显示「未连接」，请打开「连接」或浏览器登录",
+                  "启动组网服务",
+                )
               }
               onStopKernel={() =>
-                void wrap(() => tsApi.stopKernel(), "组网服务已停止")
+                void wrap(
+                  () => tsApi.stopKernel(),
+                  "组网服务已停止",
+                  "停止组网服务",
+                )
               }
             />
           ) : null}

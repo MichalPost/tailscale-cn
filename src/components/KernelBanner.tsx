@@ -8,13 +8,9 @@ export function needsKernelHelp(
   status: StatusView | null,
   kernel: KernelInfo | null,
 ) {
-  const backend = status?.backendState;
-  // Stopped = user/IPN intentionally down (daemon still up). NoState / missing status = service problem.
-  return (
-    !status ||
-    (kernel != null && !kernel.ready) ||
-    backend === "NoState"
-  );
+  // Only the Windows daemon/LocalAPI. NoState / Stopped / NeedsLogin = 服务已在跑，只是 IPN 未上线。
+  if (kernel != null && !kernel.ready) return true;
+  return !status;
 }
 
 /** Windows 组网服务（daemon）启停；与「连接」开关（up/down）不是一回事。 */
@@ -54,8 +50,10 @@ export function KernelBanner({
               ? error ||
                 kernel?.detail ||
                 "Windows 服务名 Tailscale。若你已「以管理员运行」仍失败，新版本会直接注册服务而不再二次弹 UAC。也可在 services.msc 里手动启动 Tailscale。"
-              : kernel?.detail ||
-                "守护进程在跑。点「停止」可关闭 Windows 服务；仅想下线请用总览里的「连接」开关。"}
+              : status?.backendState === "NoState"
+                ? `${kernel?.detail || "服务正常"}。请在下方打开「连接」，或点「浏览器登录」完成加入组网。`
+                : kernel?.detail ||
+                  "守护进程在跑。点「停止」可关闭 Windows 服务；仅想下线请用总览里的「连接」开关。"}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">

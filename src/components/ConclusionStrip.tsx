@@ -18,7 +18,9 @@ export function ConclusionStrip({
   onToggle: (want: boolean) => void | Promise<unknown>;
 }) {
   const backend = status?.backendState;
-  const daemonDown = !status || backend === "NoState";
+  // NoState = LocalAPI 已通、IPN 尚未 Running（不是服务挂了）
+  const daemonDown = !status;
+  const ipnIdle = backend === "NoState" || backend === "NeedsLogin";
   const running = backend === "Running";
   const [optimisticRunning, setOptimisticRunning] = useOptimistic(
     !!running,
@@ -55,7 +57,8 @@ export function ConclusionStrip({
             <Badge
               variant={optimisticRunning ? "default" : "outline"}
               className={cn(
-                daemonDown && "border-amber-500/50 text-amber-700 dark:text-amber-300",
+                (daemonDown || ipnIdle) &&
+                  "border-amber-500/50 text-amber-700 dark:text-amber-300",
               )}
             >
               本机 {backendStateLabel(backend)}
@@ -64,9 +67,11 @@ export function ConclusionStrip({
           <p className="text-[11px] text-muted-foreground">
             {daemonDown
               ? "组网服务未就绪。上方可「启动 / 停止」服务；「连接」开关只做 up/down，服务停了会连不上。"
-              : status
-                ? `${status.selfHost || "本机"} · ${status.selfDns || "—"}`
-                : "尚未读取本机状态"}
+              : backend === "NoState"
+                ? "组网服务已在跑。打开右侧「连接」，或使用「浏览器登录」完成上线。"
+                : status
+                  ? `${status.selfHost || "本机"} · ${status.selfDns || "—"}`
+                  : "尚未读取本机状态"}
           </p>
         </div>
         <div className="flex items-center gap-3">
