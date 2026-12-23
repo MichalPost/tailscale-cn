@@ -237,7 +237,7 @@ pub async fn doctor_run() -> DoctorReportView {
             label: "第三方代理虚拟网卡 (Clash/Mihomo) 兼容性".into(),
             status: "fail".into(),
             detail: format!(
-                "检测到控制面 Fake-IP DNS 劫持：controlplane.tailscale.com -> {fake}。请在 Clash/Mihomo 的 fake-ip-filter 中加入 *.tailscale.com、*.tailscale.io、*.ts.net，并在 route-exclude-address 中加入 100.64.0.0/10。"
+                "检测到控制面 Fake-IP DNS 劫持：controlplane.tailscale.com -> {fake}。点击「一键自动修复」仅会安全写入 Clash Verge 的 dns_config.yaml（fake-ip-filter：+.tailscale.com、+.tailscale.io、+.ts.net）并刷新 Fake-IP/DNS 缓存（不触碰运行中 TUN 网卡、不会断网），完成后请在 Clash Verge 内点击一次重载生效。"
             ),
             fix_action: Some("fix-clash-bypass".into()),
         });

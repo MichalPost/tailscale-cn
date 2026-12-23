@@ -177,12 +177,23 @@ async fn current_auth_url_or_logged_in(allow_running_done: bool) -> Option<Resul
 
 pub async fn login(login_server: Option<String>) -> Result<String, String> {
     let server = validate_login_server(login_server.as_deref())?;
-    let _ = wake_kernel().await;
-    if daemon_reachable().await.is_err() {
-        return Err("组网服务尚未启动。请先在顶栏点击「启动服务」后再登录。".into());
+    invalidate_status_cache();
+    let mut initial = get_status().await.ok();
+    if initial.is_none() {
+        let _ = wake_kernel().await;
+        if daemon_reachable().await.is_err() {
+            return Err("组网服务尚未启动。请先在顶栏点击「启动服务」后再登录。".into());
+        }
+        invalidate_status_cache();
+        initial = get_status().await.ok();
     }
-    if crate::tailscale::prefs::detect_controlplane_fake_ip(server.as_deref().unwrap_or("")).await.is_some() {
-        let _ = crate::tailscale::clash::auto_fix_clash_tailscale_bypass(None, None).await;
+
+    if server.is_none() {
+        if let Some(ref s) = initial {
+            if !s.auth_url.is_empty() {
+                return Ok(s.auth_url.clone());
+            }
+        }
     }
 
     #[cfg(windows)]
@@ -195,8 +206,6 @@ pub async fn login(login_server: Option<String>) -> Result<String, String> {
         .await;
     }
 
-    invalidate_status_cache();
-    let initial = get_status().await.ok();
     let was_running = initial
         .as_ref()
         .map(|s| s.backend_state == "Running" && !s.prefs.logged_out)
@@ -204,15 +213,12 @@ pub async fn login(login_server: Option<String>) -> Result<String, String> {
 
     if server.is_none() && !was_running {
         if let Some(ref s) = initial {
-            if !s.auth_url.is_empty() {
-                return Ok(s.auth_url.clone());
-            }
             if s.backend_state == "NoState" {
                 let _ = kick_ipn_nonblocking().await;
             }
         }
         let _ = localapi::request("POST", "/localapi/v0/login-interactive", None).await;
-        for _ in 0..16 {
+        for _ in 0..8 {
             tokio::time::sleep(Duration::from_millis(250)).await;
             if let Some(done) = current_auth_url_or_logged_in(true).await {
                 return done;
@@ -222,7 +228,7 @@ pub async fn login(login_server: Option<String>) -> Result<String, String> {
 
     let program = cli_program();
     let mut cmd = hidden_std_command(&program);
-    cmd.arg("login")
+    cmd.args(["login", "--timeout=120s"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     #[cfg(windows)]
@@ -237,8 +243,8 @@ pub async fn login(login_server: Option<String>) -> Result<String, String> {
     replace_auth_child(Some(child));
 
     let allow_running_done = server.is_none() && !was_running;
-    for _ in 0..60 {
-        tokio::time::sleep(Duration::from_millis(300)).await;
+    for _ in 0..40 {
+        tokio::time::sleep(Duration::from_millis(250)).await;
         let out_now = read_captured(&captured);
         if let Some(url) = extract_auth_url_from_text(&out_now) { return Ok(url); }
 

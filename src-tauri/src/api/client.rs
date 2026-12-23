@@ -15,11 +15,25 @@ struct CachedOauth {
 }
 
 static HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static IPV4_FALLBACK_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 static OAUTH_CACHE: Mutex<Option<HashMap<String, CachedOauth>>> = Mutex::new(None);
 static OAUTH_REFRESH_GATE: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 
 fn oauth_gate() -> &'static tokio::sync::Mutex<()> {
     OAUTH_REFRESH_GATE.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+pub fn format_reqwest_error(e: &reqwest::Error) -> String {
+    let mut parts = vec![e.to_string()];
+    let mut src = std::error::Error::source(e);
+    while let Some(next) = src {
+        let text = next.to_string();
+        if !text.is_empty() && !parts.iter().any(|p| p == &text) {
+            parts.push(text);
+        }
+        src = next.source();
+    }
+    parts.join(" -> ")
 }
 
 pub fn shared_client() -> Result<&'static reqwest::Client, String> {
@@ -28,7 +42,9 @@ pub fn shared_client() -> Result<&'static reqwest::Client, String> {
     }
     let built = reqwest::Client::builder()
         .user_agent(concat!("TailCN/", env!("CARGO_PKG_VERSION")))
-        .pool_idle_timeout(Duration::from_secs(90))
+        .connect_timeout(Duration::from_secs(10))
+        .tcp_keepalive(Duration::from_secs(30))
+        .pool_idle_timeout(Duration::from_secs(30))
         .timeout(Duration::from_secs(45))
         .build()
         .map_err(|e| format!("初始化 HTTP 客户端失败：{e}"))?;
@@ -36,6 +52,24 @@ pub fn shared_client() -> Result<&'static reqwest::Client, String> {
     HTTP_CLIENT
         .get()
         .ok_or_else(|| "无法获取全局 HTTP 客户端".to_string())
+}
+
+pub fn ipv4_fallback_client() -> Result<&'static reqwest::Client, String> {
+    if let Some(c) = IPV4_FALLBACK_CLIENT.get() {
+        return Ok(c);
+    }
+    let built = reqwest::Client::builder()
+        .user_agent(concat!("TailCN/", env!("CARGO_PKG_VERSION")))
+        .local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
+        .connect_timeout(Duration::from_secs(10))
+        .pool_max_idle_per_host(0)
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| format!("初始化 IPv4 回退 HTTP 客户端失败：{e}"))?;
+    let _ = IPV4_FALLBACK_CLIENT.set(built);
+    IPV4_FALLBACK_CLIENT
+        .get()
+        .ok_or_else(|| "无法获取 IPv4 回退 HTTP 客户端".to_string())
 }
 
 pub fn clear_oauth_cache() {
@@ -187,12 +221,20 @@ async fn oauth_access_token(auth: &ApiAuth) -> Result<String, String> {
         form.push(("tags", auth.tags.trim().to_string()));
     }
 
-    let resp = shared_client()?
+    let resp = match shared_client()?
         .post(OAUTH_TOKEN_URL)
         .form(&form)
         .send()
         .await
-        .map_err(|e| format!("OAuth 换取短期令牌网络失败：{e}"))?;
+    {
+        Ok(r) => r,
+        Err(_first) => ipv4_fallback_client()?
+            .post(OAUTH_TOKEN_URL)
+            .form(&form)
+            .send()
+            .await
+            .map_err(|e| format!("OAuth 换取短期令牌网络失败：{}", format_reqwest_error(&e)))?,
+    };
     let status = resp.status();
     let text = resp.text().await.map_err(|e| e.to_string())?;
     if !status.is_success() {
@@ -248,32 +290,37 @@ pub async fn send_api_call(auth: &ApiAuth, call: RawCall) -> Result<RawCallResul
 
     for attempt in 0..2 {
         let token = resolve_token(auth).await?;
-        let mut req = shared_client()?.request(method.clone(), &url).bearer_auth(&token);
-
-        if let Some(ref body_text) = call.body {
-            let ct = call
-                .content_type
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or("application/json");
-            req = req.header("Content-Type", ct).body(body_text.clone());
-        }
-        if let Some(ref accept) = call.accept {
-            if !accept.trim().is_empty() {
-                req = req.header("Accept", accept.trim());
+        let build_req = |client: &reqwest::Client| {
+            let mut req = client.request(method.clone(), &url).bearer_auth(&token);
+            if let Some(ref body_text) = call.body {
+                let ct = call
+                    .content_type
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or("application/json");
+                req = req.header("Content-Type", ct).body(body_text.clone());
             }
-        }
-        if let Some(ref im) = call.if_match {
-            let trimmed = im.trim();
-            if !trimmed.is_empty() {
-                req = req.header("If-Match", trimmed);
+            if let Some(ref accept) = call.accept {
+                if !accept.trim().is_empty() {
+                    req = req.header("Accept", accept.trim());
+                }
             }
-        }
+            if let Some(ref im) = call.if_match {
+                let trimmed = im.trim();
+                if !trimmed.is_empty() {
+                    req = req.header("If-Match", trimmed);
+                }
+            }
+            req
+        };
 
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| format!("请求 Tailscale API 网络失败：{e}"))?;
+        let resp = match build_req(shared_client()?).send().await {
+            Ok(r) => r,
+            Err(_first) => build_req(ipv4_fallback_client()?)
+                .send()
+                .await
+                .map_err(|e| format!("请求 Tailscale API 网络失败：{}", format_reqwest_error(&e)))?,
+        };
         let status = resp.status().as_u16();
         let etag = resp
             .headers()
@@ -329,5 +376,11 @@ mod tests {
         let redacted = redact_secrets(&long_cjk);
         assert!(redacted.ends_with('…'));
         assert!(!redacted.contains("secret12345"));
+    }
+
+    #[test]
+    fn initializes_shared_and_ipv4_fallback_clients() {
+        assert!(shared_client().is_ok());
+        assert!(ipv4_fallback_client().is_ok());
     }
 }

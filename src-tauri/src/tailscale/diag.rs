@@ -23,7 +23,7 @@ pub async fn ping_peer(target: &str) -> Result<String, String> {
         return Err("无效的探测目标".into());
     }
     run_cli_timeout(
-        &["ping", "-c", "1", "--timeout", "3s", clean],
+        &["ping", "--until-direct=false", "-c", "1", "--timeout", "3s", clean],
         Duration::from_secs(5),
     )
     .await

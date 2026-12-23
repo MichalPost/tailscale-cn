@@ -53,7 +53,7 @@ pub async fn detect_controlplane_fake_ip(control_url: &str) -> Option<String> {
         .flatten()
 }
 
-async fn evaluate_connect_state(initial_state: &str, allow_auto_clash_fix: bool) -> Result<String, String> {
+async fn evaluate_connect_state(initial_state: &str) -> Result<String, String> {
     let mut final_state = initial_state.to_string();
     if final_state == "NoState" || final_state == "Stopped" || final_state == "Starting" || final_state.is_empty() {
         for _ in 0..8 {
@@ -77,35 +77,8 @@ async fn evaluate_connect_state(initial_state: &str, allow_auto_clash_fix: bool)
             let control_url = st.as_ref().map(|s| s.prefs.control_url.as_str()).unwrap_or("");
             let host = control_host_from_url(control_url);
             if let Some(fake_ip) = detect_controlplane_fake_ip(control_url).await {
-                let mut fix_note = String::new();
-                if allow_auto_clash_fix {
-                    match crate::tailscale::clash::auto_fix_clash_tailscale_bypass(None, None).await {
-                        Ok(_) => {
-                            tokio::time::sleep(Duration::from_millis(350)).await;
-                            let _ = kick_ipn_nonblocking().await;
-                            let mut next_state = String::new();
-                            for _ in 0..10 {
-                                tokio::time::sleep(Duration::from_millis(350)).await;
-                                invalidate_status_cache();
-                                if let Ok(s) = daemon_reachable().await {
-                                    next_state = s;
-                                    if matches!(next_state.as_str(), "Running" | "Starting" | "NeedsLogin" | "NeedsMachineAuth") {
-                                        break;
-                                    }
-                                }
-                            }
-                            match next_state.as_str() {
-                                "Running" => return Ok("已自动添加 Clash 绕过规则并连接到组网".into()),
-                                "Starting" => return Ok("已自动添加 Clash 绕过规则，正在建立组网连接…".into()),
-                                "NeedsLogin" => return Err("已自动添加 Clash 绕过规则，当前设备需要登录，请点击「浏览器登录」完成验证。".into()),
-                                _ => fix_note = format!("\n已尝试自动写入 Clash 绕过规则并重试，当前状态仍为 {next_state}。"),
-                            }
-                        }
-                        Err(e) => fix_note = format!("\n自动修复 Clash 规则未成功：{e}"),
-                    }
-                }
                 return Err(format!(
-                    "无法连接 Tailscale 控制面：本机代理（Clash/Mihomo）将 {host} 解析为 Fake-IP（{fake_ip}），导致组网内核无法同步状态而停留在「未连接」。请在代理软件的 fake-ip-filter 中加入 *.tailscale.com、*.tailscale.io、*.ts.net（或关闭 TUN Fake-IP）后重试。{fix_note}"
+                    "无法连接 Tailscale 控制面：本机代理（Clash/Mihomo）将 {host} 解析为 Fake-IP（{fake_ip}），导致组网内核无法同步状态而停留在「未连接」。请在代理软件的 fake-ip-filter 中加入 +.tailscale.com、+.tailscale.io、+.ts.net（或前往「网络体检医生」安全写入 dns_config.yaml 后在 Clash Verge 重载配置）。"
                 ));
             }
             if final_state == "Starting" {
@@ -217,13 +190,13 @@ pub async fn set_running(want: bool) -> Result<String, String> {
             let cur_state = daemon_reachable().await.unwrap_or_default();
             if cur_state == "NoState" {
                 let next = kick_ipn_nonblocking().await?;
-                return evaluate_connect_state(&next, true).await;
+                return evaluate_connect_state(&next).await;
             }
-            return evaluate_connect_state(&cur_state, true).await;
+            return evaluate_connect_state(&cur_state).await;
         }
 
         let state = kick_ipn_nonblocking().await?;
-        evaluate_connect_state(&state, true).await
+        evaluate_connect_state(&state).await
     } else {
         let patch = json!({
             "WantRunning": false,

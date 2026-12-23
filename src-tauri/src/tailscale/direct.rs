@@ -1,6 +1,6 @@
 //! 单节点/全网并发 Disco 打洞升级直连、DERP 区域 ID 缓存与 UDP 端口无感重绑。
 
-use crate::tailscale::cli::{run_cli_timeout, SLOW_CLI_TIMEOUT};
+use crate::tailscale::cli::{cli_program, hidden_tokio_command, run_cli_timeout, SLOW_CLI_TIMEOUT};
 use crate::tailscale::localapi;
 use crate::tailscale::netcheck_parse::{
     parse_netcheck_json, parse_netcheck_text, NetcheckReportView,
@@ -13,8 +13,6 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
-
-pub use crate::tailscale::netcheck_parse::DerpRegionLatencyView;
 
 const MAX_BATCH_PEERS: usize = 12;
 const MAX_CONCURRENT_PINGS: usize = 4;
@@ -160,6 +158,23 @@ fn find_peer<'a>(peers: &'a [PeerView], target: &str) -> Option<&'a PeerView> {
     })
 }
 
+async fn run_ping_until_direct_raw(clean: &str) -> String {
+    let mut cmd = hidden_tokio_command(cli_program());
+    cmd.args(["ping", "--until-direct=true", "--timeout=2s", "-c", "4", clean]);
+    match tokio::time::timeout(Duration::from_secs(11), cmd.output()).await {
+        Ok(Ok(out)) => {
+            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            if !stdout.is_empty() {
+                stdout
+            } else {
+                stderr
+            }
+        }
+        _ => String::new(),
+    }
+}
+
 pub async fn upgrade_peer_direct(target: String) -> Result<DirectUpgradeResultView, String> {
     let clean = target.trim();
     if clean.is_empty() || clean.starts_with('-') || clean.contains(char::is_whitespace) {
@@ -180,12 +195,7 @@ pub async fn upgrade_peer_direct(target: String) -> Result<DirectUpgradeResultVi
         })
         .unwrap_or_else(|| (String::new(), clean.to_string(), "unknown".into(), String::new()));
 
-    let raw = run_cli_timeout(
-        &["ping", "--until-direct=true", "--timeout=2s", "-c", "4", clean],
-        Duration::from_secs(11),
-    )
-    .await
-    .unwrap_or_else(|e| e);
+    let raw = run_ping_until_direct_raw(clean).await;
 
     let probes = parse_ping_rounds(clean, &raw);
     let before_latency_ms = probes.first().and_then(|p| p.latency_ms);
@@ -364,5 +374,15 @@ pong from nas (100.64.0.9) via 203.0.113.5:41641 in 11ms";
         assert!(rounds[2].direct);
         assert_eq!(rounds[2].endpoint, "203.0.113.5:41641");
         assert_eq!(rounds[2].latency_ms, Some(11.0));
+    }
+
+    #[test]
+    fn extracts_derp_pongs_even_with_direct_not_established_line() {
+        let raw = "pong from node (100.64.0.9) via DERP(sfo) in 180ms\ndirect connection not established";
+        let rounds = parse_ping_rounds("node", raw);
+        assert_eq!(rounds.len(), 1);
+        assert!(!rounds[0].direct);
+        assert_eq!(rounds[0].relay, "sfo");
+        assert_eq!(rounds[0].latency_ms, Some(180.0));
     }
 }

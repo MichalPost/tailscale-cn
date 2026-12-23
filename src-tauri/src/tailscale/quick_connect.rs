@@ -56,13 +56,30 @@ pub fn quick_connect(kind: String, target: String) -> Result<String, String> {
             #[cfg(windows)]
             {
                 // 优先尝试现代 Windows Terminal (wt.exe)，回退至独立控制台 ssh.exe
+                let title = format!("TailCN SSH · {ssh_target}");
                 let wt_ok = Command::new("wt.exe")
-                    .args(["new-tab", "ssh.exe", &ssh_target])
+                    .args([
+                        "new-tab",
+                        "--title",
+                        &title,
+                        "ssh.exe",
+                        "-o",
+                        "StrictHostKeyChecking=accept-new",
+                        &ssh_target,
+                    ])
                     .spawn()
                     .is_ok();
                 if !wt_ok {
                     Command::new("cmd.exe")
-                        .args(["/c", "start", "TailCN SSH", "ssh.exe", &ssh_target])
+                        .args([
+                            "/c",
+                            "start",
+                            &title,
+                            "ssh.exe",
+                            "-o",
+                            "StrictHostKeyChecking=accept-new",
+                            &ssh_target,
+                        ])
                         .spawn()
                         .map_err(|e| format!("启动 SSH 终端失败（请确认已安装 Windows OpenSSH 客户端）：{e}"))?;
                 }

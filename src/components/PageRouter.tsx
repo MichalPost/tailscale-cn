@@ -258,7 +258,7 @@ export const PageRouter = memo(function PageRouter({
       ) : null}
 
       {page === "drive" ? (
-        <DrivePage status={status} busy={actionBusy} />
+        <DrivePage status={status} busy={actionBusy} onNavigate={onNavigate} />
       ) : null}
 
       {page === "serve" ? (
@@ -299,6 +299,7 @@ export const PageRouter = memo(function PageRouter({
         <AccountPage
           status={status}
           busy={actionBusy}
+          pendingAction={pendingAction}
           onLogin={onLogin}
           onLogout={onLogout}
           onReauth={onReauth}

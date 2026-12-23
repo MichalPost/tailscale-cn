@@ -54,7 +54,9 @@ export function ToolsPage({
   onPref: (flag: string, value: boolean) => void;
   onStringPref: (flag: string, value: string) => void;
 }) {
-  const [runningKey, setRunningKey] = useState<string | null>(null);
+  const [doctorBusyKey, setDoctorBusyKey] = useState<string | null>(null);
+  const [diagBusyKey, setDiagBusyKey] = useState<string | null>(null);
+  const [lockBusyKey, setLockBusyKey] = useState<string | null>(null);
   const [doctor, setDoctor] = useState<DoctorReportView | null>(null);
 
   const [netcheckRaw, setNetcheckRaw] = useState("");
@@ -80,7 +82,7 @@ export function ToolsPage({
   }, [probeTarget, status?.peers]);
 
   const runDoctor = async () => {
-    setRunningKey("doctor");
+    setDoctorBusyKey("doctor");
     try {
       const rep = await tsApi.doctorRun();
       setDoctor(rep);
@@ -88,12 +90,12 @@ export function ToolsPage({
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
-      setRunningKey(null);
+      setDoctorBusyKey(null);
     }
   };
 
   const handleDoctorFix = async (fixAction: string) => {
-    setRunningKey(`fix:${fixAction}`);
+    setDoctorBusyKey(`fix:${fixAction}`);
     try {
       if (fixAction === "ensure-kernel" || fixAction === "ensure_kernel") {
         if (onEnsureKernel) {
@@ -117,8 +119,8 @@ export function ToolsPage({
         const msg = await tsApi.fixClashBypass();
         toast.success(msg);
       } else if (fixAction === "connect") {
-        await tsApi.setRunning(true);
-        toast.success("已发起组网连接");
+        const msg = await tsApi.setRunning(true);
+        toast.success(msg);
       } else if (fixAction === "login") {
         onNavigate?.("account");
         return;
@@ -127,7 +129,7 @@ export function ToolsPage({
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
-      setRunningKey(null);
+      setDoctorBusyKey(null);
     }
   };
 
@@ -136,8 +138,9 @@ export function ToolsPage({
     title: string,
     fn: () => Promise<string>,
     onSuccess?: (res: string) => void,
+    setBusy: (val: string | null) => void = setDiagBusyKey,
   ) => {
-    setRunningKey(key);
+    setBusy(key);
     try {
       const out = await fn();
       setConsoleTitle(title);
@@ -151,7 +154,7 @@ export function ToolsPage({
       setConsoleErr(true);
       toast.error(msg.slice(0, 160));
     } finally {
-      setRunningKey(null);
+      setBusy(null);
     }
   };
 
@@ -165,7 +168,7 @@ export function ToolsPage({
 
       <NetworkDoctorCard
         doctor={doctor}
-        runningKey={runningKey}
+        runningKey={doctorBusyKey}
         onRunDoctor={() => void runDoctor()}
         onFixAction={(a) => void handleDoctorFix(a)}
       />
@@ -180,8 +183,8 @@ export function ToolsPage({
             <Button
               size="sm"
               variant="outline"
-              loading={runningKey === "netcheck"}
-              disabled={runningKey !== null}
+              loading={diagBusyKey === "netcheck"}
+              disabled={diagBusyKey !== null}
               onClick={() =>
                 void runDiag(
                   "netcheck",
@@ -224,8 +227,8 @@ export function ToolsPage({
             <div className="flex flex-wrap gap-2">
               <Button
                 size="xs"
-                loading={runningKey === "ping"}
-                disabled={runningKey !== null || !probeTarget.trim()}
+                loading={diagBusyKey === "ping"}
+                disabled={diagBusyKey !== null || !probeTarget.trim()}
                 onClick={() =>
                   void runDiag(
                     "ping",
@@ -240,8 +243,8 @@ export function ToolsPage({
               <Button
                 size="xs"
                 variant="outline"
-                loading={runningKey === "whois"}
-                disabled={runningKey !== null || !probeTarget.trim()}
+                loading={diagBusyKey === "whois"}
+                disabled={diagBusyKey !== null || !probeTarget.trim()}
                 onClick={() =>
                   void runDiag(
                     "whois",
@@ -283,8 +286,8 @@ export function ToolsPage({
             <div className="flex flex-wrap gap-2">
               <Button
                 size="xs"
-                loading={runningKey === "dns"}
-                disabled={runningKey !== null || !dnsTarget.trim()}
+                loading={diagBusyKey === "dns"}
+                disabled={diagBusyKey !== null || !dnsTarget.trim()}
                 onClick={() =>
                   void runDiag(
                     "dns",
@@ -298,8 +301,8 @@ export function ToolsPage({
               <Button
                 size="xs"
                 variant="outline"
-                loading={runningKey === "ips"}
-                disabled={runningKey !== null}
+                loading={diagBusyKey === "ips"}
+                disabled={diagBusyKey !== null}
                 onClick={() =>
                   void runDiag("ips", "本机组网 IP 地址", () => tsApi.ipAddrs())
                 }
@@ -321,9 +324,9 @@ export function ToolsPage({
 
       <TailnetLockCard
         lockGuide={lockGuide}
-        runningKey={runningKey}
+        runningKey={lockBusyKey}
         onRefresh={async () => {
-          setRunningKey("lock");
+          setLockBusyKey("lock");
           try {
             const g = await tsApi.lockGuide();
             setLockGuide(g);
@@ -333,7 +336,7 @@ export function ToolsPage({
           } catch (e) {
             toast.error(e instanceof Error ? e.message : String(e));
           } finally {
-            setRunningKey(null);
+            setLockBusyKey(null);
           }
         }}
         onLockOp={async (action, arg) => {
@@ -344,6 +347,7 @@ export function ToolsPage({
             () => {
               void tsApi.lockGuide().then(setLockGuide).catch(() => {});
             },
+            setLockBusyKey,
           );
         }}
       />
@@ -397,8 +401,8 @@ export function ToolsPage({
             <Button
               size="xs"
               variant="outline"
-              loading={runningKey === "appc"}
-              disabled={runningKey !== null}
+              loading={diagBusyKey === "appc"}
+              disabled={diagBusyKey !== null}
               onClick={() =>
                 void runDiag("appc", "应用连接器已下发路由", () => tsApi.appcRoutes())
               }
@@ -408,8 +412,8 @@ export function ToolsPage({
             <Button
               size="xs"
               variant="outline"
-              loading={runningKey === "metrics"}
-              disabled={runningKey !== null}
+              loading={diagBusyKey === "metrics"}
+              disabled={diagBusyKey !== null}
               onClick={() =>
                 void runDiag("metrics", "tailscale metrics", () => tsApi.metricsPrint())
               }
@@ -419,8 +423,8 @@ export function ToolsPage({
             <Button
               size="xs"
               variant="outline"
-              loading={runningKey === "bugreport"}
-              disabled={runningKey !== null}
+              loading={diagBusyKey === "bugreport"}
+              disabled={diagBusyKey !== null}
               onClick={() =>
                 void runDiag("bugreport", "tailscale bugreport 诊断标识", () =>
                   tsApi.bugreport(),

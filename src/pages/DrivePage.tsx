@@ -27,8 +27,9 @@ import { InlineCode } from "@/components/ui/code";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Hint } from "@/components/ui/tooltip";
-import { pathBaseName, pickDirectory } from "@/lib/desktop";
+import { pathBaseName, pickDirectory, safeOpenUrl } from "@/lib/desktop";
 import { copyText } from "@/lib/errorReport";
+import type { PageId } from "@/lib/pages";
 import {
   tsApi,
   type DriveMountsOverview,
@@ -40,6 +41,25 @@ import { DriveMountCard } from "@/pages/drive/DriveMountCard";
 
 const SHARE_NAME_RE = /^[a-z_ ()]+$/;
 const WEBDAV_ROOT = "http://100.100.100.100:8080";
+const TAILDRIVE_ACL_SNIPPET = `{
+  "nodeAttrs": [
+    {
+      "target": ["autogroup:member"],
+      "attr": ["drive:share", "drive:access"]
+    }
+  ],
+  "grants": [
+    {
+      "src": ["autogroup:member"],
+      "dst": ["autogroup:member"],
+      "app": {
+        "tailscale.com/cap/drive": [
+          { "shares": ["*"], "access": "rw" }
+        ]
+      }
+    }
+  ]
+}`;
 
 function sanitizeShareCandidate(raw: string): string {
   const ascii = raw
@@ -53,9 +73,11 @@ function sanitizeShareCandidate(raw: string): string {
 export function DrivePage({
   status,
   busy,
+  onNavigate,
 }: {
   status: StatusView | null;
   busy: boolean;
+  onNavigate?: (page: PageId) => void;
 }) {
   const [shares, setShares] = useState<DriveShareView[]>([]);
   const [mountsInfo, setMountsInfo] = useState<DriveMountsOverview | null>(null);
@@ -172,6 +194,10 @@ export function DrivePage({
     else toast.error("复制失败");
   };
 
+  const isAclDisabled = Boolean(
+    loadErr && /drive:share|taildrive sharing not enabled/i.test(loadErr),
+  );
+
   return (
     <PageContainer>
       <PageHeader
@@ -287,9 +313,58 @@ export function DrivePage({
         </CardHeader>
         <CardContent className="space-y-2.5">
           {loadErr ? (
-            <div className="rounded-md border border-destructive/35 bg-destructive-subtle/40 px-3 py-2 text-xs text-destructive">
-              读取共享列表失败：{loadErr}
-            </div>
+            isAclDisabled ? (
+              <div className="space-y-2.5 rounded-lg border border-warning/40 bg-warning-subtle/60 px-3.5 py-3 text-xs">
+                <div className="space-y-1">
+                  <p className="font-semibold text-foreground">
+                    尚未在组网云端 ACL 中开启 Taildrive 共享网盘权限
+                  </p>
+                  <p className="leading-relaxed text-muted-foreground">
+                    这是 Tailscale 默认的云端策略限制（并非本机故障）。需在 ACL 策略的{" "}
+                    <InlineCode>nodeAttrs</InlineCode> 中为成员添加{" "}
+                    <InlineCode>drive:share</InlineCode> 与{" "}
+                    <InlineCode>drive:access</InlineCode>，并配置{" "}
+                    <InlineCode>tailscale.com/cap/drive</InlineCode> 读写授权。
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {onNavigate ? (
+                    <Button
+                      size="xs"
+                      onClick={() => onNavigate("cloud")}
+                    >
+                      前往「云端管理」一键开通
+                    </Button>
+                  ) : null}
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={() =>
+                      void safeOpenUrl("https://login.tailscale.com/admin/acls").catch(
+                        (e) => toast.error(e instanceof Error ? e.message : String(e)),
+                      )
+                    }
+                  >
+                    <ExternalLink />
+                    打开官方 ACL 策略页
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() =>
+                      void copyQuick(TAILDRIVE_ACL_SNIPPET, "Taildrive ACL 策略片段")
+                    }
+                  >
+                    <Copy />
+                    复制 ACL 片段
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-md border border-destructive/35 bg-destructive-subtle/40 px-3 py-2 text-xs text-destructive">
+                读取共享列表失败：{loadErr}
+              </div>
+            )
           ) : null}
 
           {shares.length === 0 ? (

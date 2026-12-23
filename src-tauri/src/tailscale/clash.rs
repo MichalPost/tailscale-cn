@@ -1,14 +1,15 @@
 //! Clash / Mihomo 默认控制接口（127.0.0.1:9097）自动检测与 Tailscale 绕过规则注入（fake-ip-filter / route-exclude-address）。
 
 use crate::tailscale::cli::hidden_tokio_command;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::path::PathBuf;
 use std::time::Duration;
 
 pub const DEFAULT_CLASH_CONTROLLER: &str = "http://127.0.0.1:9097";
 pub const DEFAULT_CLASH_SECRET: &str = "set-your-secret";
 pub const TAILSCALE_FAKE_IP_FILTERS: &[&str] = &["+.tailscale.com", "+.tailscale.io", "+.ts.net"];
-pub const TAILSCALE_ROUTE_EXCLUDES: &[&str] = &["100.64.0.0/10", "fd7a:115c:a1e0::/48"];
+#[cfg(test)]
+const TAILSCALE_ROUTE_EXCLUDES: &[&str] = &["100.64.0.0/10", "fd7a:115c:a1e0::/48"];
 
 pub fn normalize_loopback_controller(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim().trim_end_matches('/');
@@ -232,7 +233,7 @@ async fn probe_clash_configs(
     client: &reqwest::Client,
     base_url: &str,
     secrets: &[String],
-) -> Result<(String, Value), String> {
+) -> Result<String, String> {
     let url = format!("{base_url}/configs");
     let mut saw_401 = false;
     let mut last_err = String::new();
@@ -243,14 +244,16 @@ async fn probe_clash_configs(
         }
         match req.send().await {
             Ok(resp) if resp.status().is_success() => {
-                let body = resp.json::<Value>().await.unwrap_or_else(|_| json!({}));
-                return Ok((sec.clone(), body));
+                return Ok(sec.clone());
             }
             Ok(resp) if resp.status().as_u16() == 401 || resp.status().as_u16() == 403 => {
                 saw_401 = true;
             }
             Ok(resp) => {
-                last_err = format!("HTTP {}", resp.status().as_u16());
+                let code = resp.status().as_u16();
+                let body = resp.text().await.unwrap_or_default();
+                let msg = extract_clash_error_message(&body);
+                last_err = if msg.is_empty() { format!("HTTP {code}") } else { format!("HTTP {code}: {msg}") };
             }
             Err(e) => {
                 last_err = e.to_string();
@@ -265,6 +268,20 @@ async fn probe_clash_configs(
     }
 }
 
+pub fn extract_clash_error_message(body: &str) -> String {
+    if let Ok(v) = serde_json::from_str::<Value>(body) {
+        if let Some(m) = v.get("message").and_then(Value::as_str) {
+            let trimmed = m.trim();
+            if !trimmed.is_empty() {
+                return trimmed.chars().take(240).collect();
+            }
+        }
+    }
+    body.trim().chars().take(240).collect()
+}
+
+/// 安全无损修复：仅向 Clash Verge 的 `dns_config.yaml` 幂等写入 `fake-ip-filter` 并刷新 Fake-IP 与系统 DNS 缓存。
+/// 绝不调用 `PUT/PATCH /configs` 热改运行中 `tun` 网卡，也绝不覆写 `config.yaml` / `clash-verge.yaml`，防止 `strict-route: true` 下整机断网。
 pub async fn auto_fix_clash_tailscale_bypass(
     controller_url: Option<String>,
     secret: Option<String>,
@@ -290,67 +307,38 @@ pub async fn auto_fix_clash_tailscale_bypass(
     push_unique(&mut secrets, Some(DEFAULT_CLASH_SECRET.to_string()));
     push_unique(&mut secrets, Some(String::new()));
 
+    let dns_yaml_path = cfg_dir
+        .as_ref()
+        .map(|d| d.join("dns_config.yaml"))
+        .filter(|p| p.is_file());
+    let (has_dns_yaml, dns_yaml_modified) = match dns_yaml_path {
+        Some(ref p) => (
+            true,
+            patch_yaml_file(p, &[("dns", "fake-ip-filter", TAILSCALE_FAKE_IP_FILTERS)])?,
+        ),
+        None => (false, false),
+    };
+
     let client = reqwest::Client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(3))
         .build()
         .map_err(|e| format!("初始化本机 HTTP 客户端失败：{e}"))?;
 
-    let (ok_secret, live_cfg) = probe_clash_configs(&client, &base_url, &secrets).await?;
-    let authed = |rb: reqwest::RequestBuilder| {
-        if ok_secret.is_empty() { rb } else { rb.bearer_auth(&ok_secret) }
-    };
-
-    let runtime_yaml = cfg_dir
-        .as_ref()
-        .map(|d| d.join("clash-verge.yaml"))
-        .filter(|p| p.is_file());
-    if let Some(ref dir) = cfg_dir {
-        let _ = patch_yaml_file(&dir.join("dns_config.yaml"), &[("dns", "fake-ip-filter", TAILSCALE_FAKE_IP_FILTERS)])?;
-        let _ = patch_yaml_file(&dir.join("config.yaml"), &[("tun", "route-exclude-address", TAILSCALE_ROUTE_EXCLUDES)])?;
-        if let Some(ref rt_path) = runtime_yaml {
-            let _ = patch_yaml_file(
-                rt_path,
-                &[
-                    ("dns", "fake-ip-filter", TAILSCALE_FAKE_IP_FILTERS),
-                    ("tun", "route-exclude-address", TAILSCALE_ROUTE_EXCLUDES),
-                ],
-            )?;
+    let api_res = probe_clash_configs(&client, &base_url, &secrets).await;
+    let mut cache_flushed = false;
+    if let Ok(ok_secret) = &api_res {
+        let mut req = client.post(format!("{base_url}/cache/fakeip/flush"));
+        if !ok_secret.is_empty() {
+            req = req.bearer_auth(ok_secret);
         }
-    }
-
-    if let Some(ref rt_path) = runtime_yaml {
-        let reload_url = format!("{base_url}/configs?force=true");
-        let resp = authed(client.put(&reload_url))
-            .json(&json!({ "path": rt_path.to_string_lossy().to_string() }))
+        cache_flushed = req
             .send()
             .await
-            .map_err(|e| format!("热重载 Clash 配置失败：{e}"))?;
-        if !resp.status().is_success() {
-            return Err(format!("热重载 Clash 配置返回异常（HTTP {}）", resp.status().as_u16()));
-        }
-    } else {
-        let mut merged: Vec<String> = live_cfg
-            .pointer("/tun/route-exclude-address")
-            .and_then(Value::as_array)
-            .map(|arr| arr.iter().filter_map(Value::as_str).map(String::from).collect())
-            .unwrap_or_default();
-        for cidr in TAILSCALE_ROUTE_EXCLUDES {
-            if !merged.iter().any(|x| x == cidr) {
-                merged.push((*cidr).to_string());
-            }
-        }
-        let resp = authed(client.patch(format!("{base_url}/configs")))
-            .json(&json!({ "tun": { "route-exclude-address": merged } }))
-            .send()
-            .await
-            .map_err(|e| format!("更新 Clash 运行配置失败：{e}"))?;
-        if !resp.status().is_success() {
-            return Err(format!("更新 Clash 运行配置返回异常（HTTP {}）", resp.status().as_u16()));
-        }
+            .map(|r| r.status().is_success())
+            .unwrap_or(false);
     }
 
-    let _ = authed(client.post(format!("{base_url}/cache/fakeip/flush"))).send().await;
     #[cfg(windows)]
     {
         let mut cmd = hidden_tokio_command("ipconfig");
@@ -358,9 +346,20 @@ pub async fn auto_fix_clash_tailscale_bypass(
         let _ = tokio::time::timeout(Duration::from_secs(3), cmd.output()).await;
     }
 
-    Ok(format!(
-        "已自动通过 Clash 控制接口（{base_url}）写入 Tailscale 绕过规则（fake-ip-filter / route-exclude-address）并刷新 Fake-IP 与系统 DNS 缓存。"
-    ))
+    if has_dns_yaml {
+        if dns_yaml_modified {
+            Ok("已安全写入 Clash Verge 的 dns_config.yaml（fake-ip-filter：+.tailscale.com / +.tailscale.io / +.ts.net）并刷新 Fake-IP 与系统 DNS 缓存（未触碰运行中 TUN 网卡，不会断网）。请在 Clash Verge 中点击一次「重载配置」或重新开启「DNS 覆写」生效。".into())
+        } else {
+            Ok("Clash Verge 的 dns_config.yaml 已包含 Tailscale 过滤规则，已安全刷新 Fake-IP 与系统 DNS 缓存（未修改 TUN 网卡）。若仍提示 Fake-IP，请在 Clash Verge 中确认开启「DNS 覆写」并点一次重载。".into())
+        }
+    } else if api_res.is_ok() {
+        let flush_note = if cache_flushed { "已刷新" } else { "已尝试刷新" };
+        Ok(format!(
+            "已通过 Clash 控制接口（{base_url}）安全{flush_note} Fake-IP 与系统 DNS 缓存（为避免断网未热改 TUN 网卡）。请在代理软件 DNS 配置中手动将 +.tailscale.com、+.tailscale.io、+.ts.net 加入 fake-ip-filter。"
+        ))
+    } else {
+        Err(api_res.unwrap_err())
+    }
 }
 
 #[cfg(test)]
@@ -394,5 +393,15 @@ mod tests {
         assert!(normalize_loopback_controller("http://[::1]:9097").is_ok());
         assert!(normalize_loopback_controller("http://192.168.1.2:9097").is_err());
         assert!(normalize_loopback_controller("https://example.com").is_err());
+    }
+
+    #[test]
+    fn extracts_clash_json_error_message() {
+        let body = r#"{"message":"path is not subpath of home directory or SAFE_PATHS"}"#;
+        assert_eq!(
+            extract_clash_error_message(body),
+            "path is not subpath of home directory or SAFE_PATHS"
+        );
+        assert_eq!(extract_clash_error_message("raw error text"), "raw error text");
     }
 }

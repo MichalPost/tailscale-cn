@@ -50,6 +50,7 @@ const OFFICIAL_CONTROL = "https://controlplane.tailscale.com";
 export function AccountPage({
   status,
   busy,
+  pendingAction,
   onLogin,
   onLogout,
   onReauth,
@@ -58,6 +59,7 @@ export function AccountPage({
 }: {
   status: StatusView | null;
   busy: boolean;
+  pendingAction?: string | null;
   onLogin: (loginServer?: string) => void;
   onLogout: () => void;
   onReauth: (loginServer?: string) => void;
@@ -317,21 +319,29 @@ export function AccountPage({
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 size="sm"
+                loading={pendingAction === "auth-login"}
                 disabled={busy || serverInvalid}
                 onClick={() => onLogin(effectiveServer)}
               >
-                <LogIn />
-                {loggedIn ? "切换或重新绑定账号" : "浏览器登录"}
+                {pendingAction !== "auth-login" ? <LogIn /> : null}
+                {pendingAction === "auth-login"
+                  ? "正在请求登录链接…"
+                  : loggedIn
+                    ? "切换或重新绑定账号"
+                    : "浏览器登录"}
               </Button>
               {loggedIn ? (
                 <Button
                   size="sm"
                   variant="outline"
+                  loading={pendingAction === "auth-reauth"}
                   disabled={busy || serverInvalid}
                   onClick={() => onReauth(effectiveServer)}
                 >
-                  <RefreshCw />
-                  重新验证续期密钥
+                  {pendingAction !== "auth-reauth" ? <RefreshCw /> : null}
+                  {pendingAction === "auth-reauth"
+                    ? "正在发起重新验证…"
+                    : "重新验证续期密钥"}
                 </Button>
               ) : null}
             </div>
