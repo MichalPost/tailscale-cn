@@ -95,13 +95,27 @@ export function ToolsPage({
   const handleDoctorFix = async (fixAction: string) => {
     setRunningKey(`fix:${fixAction}`);
     try {
-      if (fixAction === "ensure_kernel") onEnsureKernel?.();
-      else if (fixAction === "enable_ip_forward") {
+      if (fixAction === "ensure-kernel" || fixAction === "ensure_kernel") {
+        if (onEnsureKernel) {
+          onEnsureKernel();
+        } else {
+          await tsApi.ensureKernel();
+        }
+      } else if (
+        fixAction === "enable-ip-forward" ||
+        fixAction === "enable_ip_forward"
+      ) {
         await tsApi.enableIpForward();
         toast.success("已开启 Windows IP 转发");
-      } else if (fixAction === "ensure_webclient") {
+      } else if (
+        fixAction === "ensure-webclient" ||
+        fixAction === "ensure_webclient"
+      ) {
         await tsApi.ensureWebclient();
         toast.success("已修复并启动 Windows WebClient 服务");
+      } else if (fixAction === "connect") {
+        await tsApi.setRunning(true);
+        toast.success("已发起组网连接");
       } else if (fixAction === "login") {
         onNavigate?.("account");
         return;
