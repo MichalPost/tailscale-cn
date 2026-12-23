@@ -315,7 +315,12 @@ export function useTailscaleRuntime(goPage: (next: PageId) => void) {
         if (opts?.ok) {
           toast.success(opts.ok);
         } else if (typeof out === "string" && out.trim()) {
-          toast.message(redactDiagnosticText(out.trim()).slice(0, 260));
+          const msg = redactDiagnosticText(out.trim()).slice(0, 260);
+          if (msg.startsWith("已连接") || msg.startsWith("已完成")) {
+            toast.success(msg);
+          } else {
+            toast.message(msg);
+          }
         }
         await refresh({ silent: true, forceKernel: opts?.forceKernel });
         return out;

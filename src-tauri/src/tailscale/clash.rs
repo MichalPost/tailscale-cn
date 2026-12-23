@@ -1,0 +1,398 @@
+//! Clash / Mihomo 默认控制接口（127.0.0.1:9097）自动检测与 Tailscale 绕过规则注入（fake-ip-filter / route-exclude-address）。
+
+use crate::tailscale::cli::hidden_tokio_command;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::time::Duration;
+
+pub const DEFAULT_CLASH_CONTROLLER: &str = "http://127.0.0.1:9097";
+pub const DEFAULT_CLASH_SECRET: &str = "set-your-secret";
+pub const TAILSCALE_FAKE_IP_FILTERS: &[&str] = &["+.tailscale.com", "+.tailscale.io", "+.ts.net"];
+pub const TAILSCALE_ROUTE_EXCLUDES: &[&str] = &["100.64.0.0/10", "fd7a:115c:a1e0::/48"];
+
+pub fn normalize_loopback_controller(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("Clash 控制接口地址格式无效".into());
+    }
+    let with_scheme = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.to_string()
+    } else {
+        format!("http://{trimmed}")
+    };
+    let parsed = reqwest::Url::parse(&with_scheme)
+        .map_err(|_| "Clash 控制接口 URL 解析失败".to_string())?;
+    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    if !matches!(host.as_str(), "127.0.0.1" | "localhost" | "[::1]") {
+        return Err("出于安全考虑，仅允许连接本机回环 Clash 控制接口（127.0.0.1 / localhost / [::1]）".into());
+    }
+    Ok(with_scheme)
+}
+
+fn clash_verge_config_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        let appdata = std::env::var_os("APPDATA")?;
+        return Some(PathBuf::from(appdata).join("io.github.clash-verge-rev.clash-verge-rev"));
+    }
+    #[cfg(not(windows))]
+    {
+        let home = std::env::var_os("HOME")?;
+        Some(PathBuf::from(home).join(".config/io.github.clash-verge-rev.clash-verge-rev"))
+    }
+}
+
+fn strip_yaml_scalar(val: &str) -> String {
+    val.trim().trim_matches('\'').trim_matches('"').trim().to_string()
+}
+
+pub fn read_controller_and_secret_from_yaml(content: &str) -> (Option<String>, Option<String>) {
+    let mut controller = None;
+    let mut secret = None;
+    for line in content.lines() {
+        if line.starts_with(' ') || line.starts_with('\t') || line.trim_start().starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("external-controller:") {
+            let v = strip_yaml_scalar(rest);
+            if !v.is_empty() {
+                controller = Some(v);
+            }
+        } else if let Some(rest) = line.strip_prefix("secret:") {
+            let v = strip_yaml_scalar(rest);
+            if !v.is_empty() {
+                secret = Some(v);
+            }
+        }
+    }
+    (controller, secret)
+}
+
+fn leading_spaces(line: &str) -> usize {
+    line.bytes().take_while(|b| *b == b' ').count()
+}
+
+fn entry_already_satisfied(existing: &[String], target: &str) -> bool {
+    let norm = |s: &str| {
+        let v = strip_yaml_scalar(s).to_ascii_lowercase();
+        if let Some(s) = v.strip_prefix("*.") {
+            format!("+.{s}")
+        } else {
+            v
+        }
+    };
+    let target_n = norm(target);
+    existing.iter().any(|e| norm(e) == target_n)
+}
+
+pub fn upsert_yaml_section_list(
+    content: &str,
+    section: &str,
+    key: &str,
+    entries: &[&str],
+) -> Option<String> {
+    let eol = if content.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut lines: Vec<String> = content.lines().map(|l| l.to_string()).collect();
+    let trailing_nl = content.ends_with('\n');
+
+    let sec_prefix = format!("{section}:");
+    let sec_idx = lines.iter().position(|l| {
+        leading_spaces(l) == 0 && (l.trim() == sec_prefix || l.trim_start().starts_with(&format!("{sec_prefix} ")))
+    })?;
+
+    let mut sec_end = lines.len();
+    for (i, line) in lines.iter().enumerate().skip(sec_idx + 1) {
+        let t = line.trim();
+        if !t.is_empty() && !t.starts_with('#') && leading_spaces(line) == 0 {
+            sec_end = i;
+            break;
+        }
+    }
+
+    let key_prefix = format!("{key}:");
+    let mut key_idx = None;
+    let mut child_indent = 2usize;
+    for (i, line) in lines.iter().enumerate().take(sec_end).skip(sec_idx + 1) {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with('#') {
+            continue;
+        }
+        let indent = leading_spaces(line);
+        if child_indent == 2 && indent > 0 {
+            child_indent = indent;
+        }
+        if t == key_prefix || t.starts_with(&format!("{key_prefix} ")) {
+            key_idx = Some(i);
+            child_indent = indent;
+            break;
+        }
+    }
+
+    let mut changed = false;
+    match key_idx {
+        None => {
+            let pad = " ".repeat(child_indent);
+            let mut insert = Vec::with_capacity(entries.len() + 1);
+            insert.push(format!("{pad}{key}:"));
+            for e in entries {
+                insert.push(format!("{pad}- '{e}'"));
+            }
+            lines.splice(sec_idx + 1..sec_idx + 1, insert);
+            changed = true;
+        }
+        Some(kidx) => {
+            let rest = lines[kidx].trim()[key_prefix.len()..].trim().to_string();
+            if rest == "[]" {
+                let pad = " ".repeat(child_indent);
+                lines[kidx] = format!("{pad}{key}:");
+                let add: Vec<String> = entries.iter().map(|e| format!("{pad}- '{e}'")).collect();
+                lines.splice(kidx + 1..kidx + 1, add);
+                changed = true;
+            } else {
+                let mut list_end = kidx + 1;
+                let mut item_indent = None;
+                let mut existing = Vec::new();
+                while list_end < sec_end {
+                    let line = &lines[list_end];
+                    let t = line.trim();
+                    if t.is_empty() || t.starts_with('#') {
+                        list_end += 1;
+                        continue;
+                    }
+                    let indent = leading_spaces(line);
+                    if let Some(after_dash) = t.strip_prefix('-') {
+                        if indent >= child_indent {
+                            if item_indent.is_none() {
+                                item_indent = Some(indent);
+                            }
+                            existing.push(strip_yaml_scalar(after_dash));
+                            list_end += 1;
+                            continue;
+                        }
+                    }
+                    break;
+                }
+                while list_end > kidx + 1 && lines[list_end - 1].trim().is_empty() {
+                    list_end -= 1;
+                }
+                let missing: Vec<&str> = entries
+                    .iter()
+                    .copied()
+                    .filter(|e| !entry_already_satisfied(&existing, e))
+                    .collect();
+                if !missing.is_empty() {
+                    let pad = " ".repeat(item_indent.unwrap_or(child_indent));
+                    let add: Vec<String> = missing.iter().map(|e| format!("{pad}- '{e}'")).collect();
+                    lines.splice(list_end..list_end, add);
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    if !changed {
+        return None;
+    }
+    let mut out = lines.join(eol);
+    if trailing_nl {
+        out.push_str(eol);
+    }
+    Some(out)
+}
+
+fn push_unique(vec: &mut Vec<String>, val: Option<String>) {
+    if let Some(v) = val.map(|s| s.trim().to_string()) {
+        if !vec.iter().any(|x| x == &v) {
+            vec.push(v);
+        }
+    }
+}
+
+fn patch_yaml_file(path: &std::path::Path, patches: &[(&str, &str, &[&str])]) -> Result<bool, String> {
+    if !path.is_file() {
+        return Ok(false);
+    }
+    let mut content = std::fs::read_to_string(path)
+        .map_err(|e| format!("读取 Clash 配置 {} 失败：{e}", path.display()))?;
+    let mut modified = false;
+    for (sec, key, entries) in patches {
+        if let Some(next) = upsert_yaml_section_list(&content, sec, key, entries) {
+            content = next;
+            modified = true;
+        }
+    }
+    if modified {
+        std::fs::write(path, content)
+            .map_err(|e| format!("写入 Clash 配置 {} 失败：{e}", path.display()))?;
+    }
+    Ok(modified)
+}
+
+async fn probe_clash_configs(
+    client: &reqwest::Client,
+    base_url: &str,
+    secrets: &[String],
+) -> Result<(String, Value), String> {
+    let url = format!("{base_url}/configs");
+    let mut saw_401 = false;
+    let mut last_err = String::new();
+    for sec in secrets {
+        let mut req = client.get(&url);
+        if !sec.is_empty() {
+            req = req.bearer_auth(sec);
+        }
+        match req.send().await {
+            Ok(resp) if resp.status().is_success() => {
+                let body = resp.json::<Value>().await.unwrap_or_else(|_| json!({}));
+                return Ok((sec.clone(), body));
+            }
+            Ok(resp) if resp.status().as_u16() == 401 || resp.status().as_u16() == 403 => {
+                saw_401 = true;
+            }
+            Ok(resp) => {
+                last_err = format!("HTTP {}", resp.status().as_u16());
+            }
+            Err(e) => {
+                last_err = e.to_string();
+                break;
+            }
+        }
+    }
+    if saw_401 {
+        Err(format!("连接 Clash 控制接口（{base_url}）鉴权失败（401），请核对外部控制密钥。"))
+    } else {
+        Err(format!("无法连接 Clash 控制接口（{base_url}）：{last_err}"))
+    }
+}
+
+pub async fn auto_fix_clash_tailscale_bypass(
+    controller_url: Option<String>,
+    secret: Option<String>,
+) -> Result<String, String> {
+    let cfg_dir = clash_verge_config_dir();
+    let cfg_yaml_meta = cfg_dir
+        .as_ref()
+        .map(|d| d.join("config.yaml"))
+        .filter(|p| p.is_file())
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map(|s| read_controller_and_secret_from_yaml(&s))
+        .unwrap_or((None, None));
+
+    let raw_ctrl = controller_url
+        .filter(|s| !s.trim().is_empty())
+        .or(cfg_yaml_meta.0)
+        .unwrap_or_else(|| DEFAULT_CLASH_CONTROLLER.to_string());
+    let base_url = normalize_loopback_controller(&raw_ctrl)?;
+
+    let mut secrets = Vec::new();
+    push_unique(&mut secrets, secret.filter(|s| !s.trim().is_empty()));
+    push_unique(&mut secrets, cfg_yaml_meta.1);
+    push_unique(&mut secrets, Some(DEFAULT_CLASH_SECRET.to_string()));
+    push_unique(&mut secrets, Some(String::new()));
+
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .map_err(|e| format!("初始化本机 HTTP 客户端失败：{e}"))?;
+
+    let (ok_secret, live_cfg) = probe_clash_configs(&client, &base_url, &secrets).await?;
+    let authed = |rb: reqwest::RequestBuilder| {
+        if ok_secret.is_empty() { rb } else { rb.bearer_auth(&ok_secret) }
+    };
+
+    let runtime_yaml = cfg_dir
+        .as_ref()
+        .map(|d| d.join("clash-verge.yaml"))
+        .filter(|p| p.is_file());
+    if let Some(ref dir) = cfg_dir {
+        let _ = patch_yaml_file(&dir.join("dns_config.yaml"), &[("dns", "fake-ip-filter", TAILSCALE_FAKE_IP_FILTERS)])?;
+        let _ = patch_yaml_file(&dir.join("config.yaml"), &[("tun", "route-exclude-address", TAILSCALE_ROUTE_EXCLUDES)])?;
+        if let Some(ref rt_path) = runtime_yaml {
+            let _ = patch_yaml_file(
+                rt_path,
+                &[
+                    ("dns", "fake-ip-filter", TAILSCALE_FAKE_IP_FILTERS),
+                    ("tun", "route-exclude-address", TAILSCALE_ROUTE_EXCLUDES),
+                ],
+            )?;
+        }
+    }
+
+    if let Some(ref rt_path) = runtime_yaml {
+        let reload_url = format!("{base_url}/configs?force=true");
+        let resp = authed(client.put(&reload_url))
+            .json(&json!({ "path": rt_path.to_string_lossy().to_string() }))
+            .send()
+            .await
+            .map_err(|e| format!("热重载 Clash 配置失败：{e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("热重载 Clash 配置返回异常（HTTP {}）", resp.status().as_u16()));
+        }
+    } else {
+        let mut merged: Vec<String> = live_cfg
+            .pointer("/tun/route-exclude-address")
+            .and_then(Value::as_array)
+            .map(|arr| arr.iter().filter_map(Value::as_str).map(String::from).collect())
+            .unwrap_or_default();
+        for cidr in TAILSCALE_ROUTE_EXCLUDES {
+            if !merged.iter().any(|x| x == cidr) {
+                merged.push((*cidr).to_string());
+            }
+        }
+        let resp = authed(client.patch(format!("{base_url}/configs")))
+            .json(&json!({ "tun": { "route-exclude-address": merged } }))
+            .send()
+            .await
+            .map_err(|e| format!("更新 Clash 运行配置失败：{e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("更新 Clash 运行配置返回异常（HTTP {}）", resp.status().as_u16()));
+        }
+    }
+
+    let _ = authed(client.post(format!("{base_url}/cache/fakeip/flush"))).send().await;
+    #[cfg(windows)]
+    {
+        let mut cmd = hidden_tokio_command("ipconfig");
+        cmd.arg("/flushdns");
+        let _ = tokio::time::timeout(Duration::from_secs(3), cmd.output()).await;
+    }
+
+    Ok(format!(
+        "已自动通过 Clash 控制接口（{base_url}）写入 Tailscale 绕过规则（fake-ip-filter / route-exclude-address）并刷新 Fake-IP 与系统 DNS 缓存。"
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expands_inline_empty_route_exclude_list() {
+        let yaml = "tun:\n  enable: true\n  route-exclude-address: []\n  stack: gvisor\n";
+        let out = upsert_yaml_section_list(yaml, "tun", "route-exclude-address", TAILSCALE_ROUTE_EXCLUDES)
+            .expect("should patch inline empty list");
+        assert!(out.contains("  route-exclude-address:\n  - '100.64.0.0/10'\n  - 'fd7a:115c:a1e0::/48'\n  stack: gvisor"));
+        assert!(upsert_yaml_section_list(&out, "tun", "route-exclude-address", TAILSCALE_ROUTE_EXCLUDES).is_none());
+    }
+
+    #[test]
+    fn appends_missing_fake_ip_filters_idempotently() {
+        let yaml = "dns:\r\n  enable: true\r\n  fake-ip-filter:\r\n  - '*.tailscale.com'\r\n  - localhost\r\ntun:\r\n  enable: true\r\n";
+        let out = upsert_yaml_section_list(yaml, "dns", "fake-ip-filter", TAILSCALE_FAKE_IP_FILTERS)
+            .expect("should append missing filters");
+        assert!(!out.contains("+.tailscale.com"));
+        assert!(out.contains("  - '+.tailscale.io'\r\n"));
+        assert!(out.contains("  - '+.ts.net'\r\n"));
+        assert!(upsert_yaml_section_list(&out, "dns", "fake-ip-filter", TAILSCALE_FAKE_IP_FILTERS).is_none());
+    }
+
+    #[test]
+    fn rejects_non_loopback_controller_urls() {
+        assert_eq!(normalize_loopback_controller("127.0.0.1:9097").as_deref(), Ok("http://127.0.0.1:9097"));
+        assert!(normalize_loopback_controller("http://localhost:9097/").is_ok());
+        assert!(normalize_loopback_controller("http://[::1]:9097").is_ok());
+        assert!(normalize_loopback_controller("http://192.168.1.2:9097").is_err());
+        assert!(normalize_loopback_controller("https://example.com").is_err());
+    }
+}

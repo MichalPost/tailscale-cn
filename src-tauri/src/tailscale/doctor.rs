@@ -47,10 +47,11 @@ async fn detect_proxy_tun_conflict() -> (bool, String) {
 }
 
 pub async fn doctor_run() -> DoctorReportView {
-    let (kinfo, status_res, proxy_conflict, wc, fwd) = tokio::join!(
+    let (kinfo, status_res, proxy_conflict, fake_ip, wc, fwd) = tokio::join!(
         kernel_info(),
         get_status(),
         detect_proxy_tun_conflict(),
+        crate::tailscale::prefs::detect_controlplane_fake_ip(""),
         webclient_status(),
         ip_forward_hint()
     );
@@ -229,19 +230,32 @@ pub async fn doctor_run() -> DoctorReportView {
     }
 
     // 8. 国内常见代理 Fake-IP / TUN 冲突检查
-    let (has_conflict, conflict_msg) = proxy_conflict;
-    checks.push(DoctorCheckItem {
-        id: "proxy-tun".into(),
-        label: "第三方代理虚拟网卡 (Clash/Mihomo) 兼容性".into(),
-        status: if has_conflict {
-            score -= 6;
-            "warn".into()
-        } else {
-            "pass".into()
-        },
-        detail: conflict_msg,
-        fix_action: None,
-    });
+    if let Some(fake) = fake_ip {
+        score -= 18;
+        checks.push(DoctorCheckItem {
+            id: "proxy-tun".into(),
+            label: "第三方代理虚拟网卡 (Clash/Mihomo) 兼容性".into(),
+            status: "fail".into(),
+            detail: format!(
+                "检测到控制面 Fake-IP DNS 劫持：controlplane.tailscale.com -> {fake}。请在 Clash/Mihomo 的 fake-ip-filter 中加入 *.tailscale.com、*.tailscale.io、*.ts.net，并在 route-exclude-address 中加入 100.64.0.0/10。"
+            ),
+            fix_action: Some("fix-clash-bypass".into()),
+        });
+    } else {
+        let (has_conflict, conflict_msg) = proxy_conflict;
+        checks.push(DoctorCheckItem {
+            id: "proxy-tun".into(),
+            label: "第三方代理虚拟网卡 (Clash/Mihomo) 兼容性".into(),
+            status: if has_conflict {
+                score -= 6;
+                "warn".into()
+            } else {
+                "pass".into()
+            },
+            detail: conflict_msg,
+            fix_action: if has_conflict { Some("fix-clash-bypass".into()) } else { None },
+        });
+    }
 
     // 9. Taildrive WebDAV 盘符挂载环境
     if !wc.supported || (wc.running && wc.basic_auth_level >= 2) {

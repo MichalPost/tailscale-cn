@@ -181,6 +181,9 @@ pub async fn login(login_server: Option<String>) -> Result<String, String> {
     if daemon_reachable().await.is_err() {
         return Err("组网服务尚未启动。请先在顶栏点击「启动服务」后再登录。".into());
     }
+    if crate::tailscale::prefs::detect_controlplane_fake_ip(server.as_deref().unwrap_or("")).await.is_some() {
+        let _ = crate::tailscale::clash::auto_fix_clash_tailscale_bypass(None, None).await;
+    }
 
     #[cfg(windows)]
     {

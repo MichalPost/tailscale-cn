@@ -151,7 +151,18 @@ pub async fn kernel_info() -> KernelInfo {
     let meta = meta.unwrap_or_default();
     let service_ours = service_uses_bundled_daemon_with_image(&meta.service_image).unwrap_or(!cfg!(windows));
     let ready = reachable.is_ok();
+    let wintun_present = if bundled {
+        wintun_present
+    } else if !meta.service_image.is_empty() {
+        std::path::Path::new(&meta.service_image)
+            .parent()
+            .map(|p| p.join("wintun.dll").is_file())
+            .unwrap_or(ready)
+    } else {
+        ready || !cfg!(windows)
+    };
     let detail = match &reachable {
+        Ok(state) if !bundled => format!("当前使用系统已有 Tailscale 服务运行（状态：{state}；开发/未内嵌内核模式）"),
         Ok(state) if cfg!(windows) && !meta.service_image.is_empty() && !service_ours => format!(
             "服务在响应（{state}），但当前指向外部安装：{}。点击「启动服务」可一键切换至 TailCN 内嵌内核并自动放行直连防火墙。",
             meta.service_image
@@ -395,6 +406,16 @@ pub async fn ensure_kernel() -> Result<String, String> {
     }
     #[cfg(windows)]
     {
+        if daemon_program().is_none() {
+            if daemon_reachable().await.is_ok() {
+                return Ok("当前为开发/系统服务模式，系统 Tailscale 服务已在运行；如需切换至内嵌内核请先执行 prepare-windows-kernel.sh 准备内嵌内核。".into());
+            }
+            if let Ok(msg) = wake_kernel().await {
+                invalidate_kernel_cache();
+                return Ok(msg);
+            }
+            return Err("当前未内置开源内核（开发模式），且未能拉起系统 Tailscale 服务。请先安装官方 Tailscale 或执行 prepare-windows-kernel.sh。".into());
+        }
         invalidate_kernel_cache();
         let meta = tokio::task::spawn_blocking(query_windows_service_meta)
             .await

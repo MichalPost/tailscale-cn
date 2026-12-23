@@ -80,7 +80,7 @@ export default function App() {
   const handleToggleRunning = useCallback(
     (want: boolean) =>
       runAction("toggle-running", () => tsApi.setRunning(want), {
-        ok: want ? "已连接到组网" : "已断开组网连接",
+        ok: want ? undefined : "已断开组网连接",
         label: want ? "连接组网" : "断开组网",
         rethrow: true,
       }),
@@ -89,7 +89,6 @@ export default function App() {
 
   const handleConnect = useCallback(() => {
     void runAction("toggle-running", () => tsApi.setRunning(true), {
-      ok: "已连接到组网",
       label: "连接组网",
     });
   }, [runAction]);
@@ -385,7 +384,7 @@ export default function App() {
             "toggle-running",
             () => tsApi.setRunning(!isRunning),
             {
-              ok: !isRunning ? "已连接到组网" : "已断开组网连接",
+              ok: !isRunning ? undefined : "已断开组网连接",
               label: !isRunning ? "连接组网" : "断开组网",
             },
           )

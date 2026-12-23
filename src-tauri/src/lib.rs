@@ -104,6 +104,7 @@ pub fn run() {
             commands::ts_webclient_url,
             commands::ts_ip_forward_hint,
             commands::ts_enable_ip_forward,
+            commands::ts_fix_clash_bypass,
             commands::ts_dns_query,
             commands::ts_client_update_check,
             commands::ts_bugreport,

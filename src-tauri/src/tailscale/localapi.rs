@@ -24,6 +24,7 @@ pub fn is_fast_path_active() -> bool {
     LAST_FAST_OK.load(Ordering::Relaxed)
 }
 
+#[allow(dead_code)]
 #[derive(Debug)]
 pub struct LocalHttpResponse {
     pub status: u16,

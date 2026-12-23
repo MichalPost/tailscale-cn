@@ -18,7 +18,14 @@ export function needsKernelHelp(
   ) {
     return true;
   }
-  if (kernel != null && kernel.firewallReady === false) return true;
+  if (
+    kernel != null &&
+    kernel.bundled &&
+    kernel.serviceOurs &&
+    kernel.firewallReady === false
+  ) {
+    return true;
+  }
   return !status;
 }
 
@@ -59,10 +66,12 @@ export function KernelBanner({
         <div className="flex flex-wrap items-center gap-2">
           <span className="size-2 rounded-full bg-success" aria-hidden />
           <span className="font-medium text-foreground">组网服务运行中</span>
-          {kernel?.versionFile ? (
+          {kernel?.bundled && kernel.versionFile ? (
             <Badge variant="neutral" className="font-mono">
               内核 v{kernel.versionFile}
             </Badge>
+          ) : !kernel?.bundled ? (
+            <Badge variant="neutral">系统服务模式</Badge>
           ) : null}
           {kernel?.localApiFast ? (
             <Badge variant="info">LocalAPI 直连</Badge>
@@ -111,7 +120,7 @@ export function KernelBanner({
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-semibold text-foreground">{headline}</span>
-            {kernel?.wintunPresent === false ? (
+            {kernel?.bundled && kernel.wintunPresent === false ? (
               <Badge variant="destructive">缺少 wintun.dll</Badge>
             ) : null}
           </div>

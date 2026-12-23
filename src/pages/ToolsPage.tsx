@@ -113,6 +113,9 @@ export function ToolsPage({
       ) {
         await tsApi.ensureWebclient();
         toast.success("已修复并启动 Windows WebClient 服务");
+      } else if (fixAction === "fix-clash-bypass") {
+        const msg = await tsApi.fixClashBypass();
+        toast.success(msg);
       } else if (fixAction === "connect") {
         await tsApi.setRunning(true);
         toast.success("已发起组网连接");

@@ -150,6 +150,11 @@ export const tsApi = {
   webclientUrl: () => invokeTs<string>("ts_webclient_url"),
   ipForwardHint: () => invokeTs<IpForwardHint>("ts_ip_forward_hint"),
   enableIpForward: () => invokeTs<IpForwardHint>("ts_enable_ip_forward"),
+  fixClashBypass: (controllerUrl?: string, secret?: string) =>
+    invokeTs<string>("ts_fix_clash_bypass", {
+      controllerUrl: controllerUrl?.trim() || null,
+      secret: secret?.trim() || null,
+    }),
   dnsQuery: (name: string) => invokeTs<string>("ts_dns_query", { name }),
   clientUpdateCheck: () => invokeTs<string>("ts_client_update_check"),
   bugreport: () => invokeTs<string>("ts_bugreport"),

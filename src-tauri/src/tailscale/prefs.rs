@@ -8,8 +8,119 @@ use crate::tailscale::localapi;
 use crate::tailscale::status::{get_status, invalidate_status_cache};
 use crate::tailscale::types::{IpForwardHint, StatusView};
 use serde_json::json;
+use std::net::{Ipv4Addr, ToSocketAddrs};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+fn is_fake_ip_v4(ip: Ipv4Addr) -> bool {
+    let o = ip.octets();
+    o[0] == 198 && (o[1] == 18 || o[1] == 19)
+}
+
+fn control_host_from_url(control_url: &str) -> String {
+    let trimmed = control_url.trim();
+    if trimmed.is_empty() {
+        return "controlplane.tailscale.com".to_string();
+    }
+    let no_scheme = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or(trimmed);
+    let host_port = no_scheme.split('/').next().unwrap_or(no_scheme);
+    let host = if let Some(rest) = host_port.strip_prefix('[') {
+        rest.split(']').next().unwrap_or(rest)
+    } else {
+        host_port.split(':').next().unwrap_or(host_port)
+    };
+    if host.is_empty() { "controlplane.tailscale.com".to_string() } else { host.to_string() }
+}
+
+pub async fn detect_controlplane_fake_ip(control_url: &str) -> Option<String> {
+    let host = control_host_from_url(control_url);
+    let fut = tokio::task::spawn_blocking(move || {
+        (host.as_str(), 443)
+            .to_socket_addrs()
+            .ok()?
+            .find_map(|addr| match addr.ip() {
+                std::net::IpAddr::V4(v4) if is_fake_ip_v4(v4) => Some(v4.to_string()),
+                _ => None,
+            })
+    });
+    tokio::time::timeout(Duration::from_millis(1200), fut)
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .flatten()
+}
+
+async fn evaluate_connect_state(initial_state: &str, allow_auto_clash_fix: bool) -> Result<String, String> {
+    let mut final_state = initial_state.to_string();
+    if final_state == "NoState" || final_state == "Stopped" || final_state == "Starting" || final_state.is_empty() {
+        for _ in 0..8 {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            invalidate_status_cache();
+            if let Ok(s) = daemon_reachable().await {
+                final_state = s;
+                if matches!(final_state.as_str(), "Running" | "NeedsLogin" | "NeedsMachineAuth") {
+                    break;
+                }
+            }
+        }
+    }
+    match final_state.as_str() {
+        "Running" => Ok("已连接到组网".into()),
+        "NeedsLogin" => Err("当前设备需要登录，请点击「浏览器登录」完成验证。".into()),
+        "NeedsMachineAuth" => Err("本机需要管理员在控制台审批授权后才能上线。".into()),
+        _ => {
+            invalidate_status_cache();
+            let st = get_status().await.ok();
+            let control_url = st.as_ref().map(|s| s.prefs.control_url.as_str()).unwrap_or("");
+            let host = control_host_from_url(control_url);
+            if let Some(fake_ip) = detect_controlplane_fake_ip(control_url).await {
+                let mut fix_note = String::new();
+                if allow_auto_clash_fix {
+                    match crate::tailscale::clash::auto_fix_clash_tailscale_bypass(None, None).await {
+                        Ok(_) => {
+                            tokio::time::sleep(Duration::from_millis(350)).await;
+                            let _ = kick_ipn_nonblocking().await;
+                            let mut next_state = String::new();
+                            for _ in 0..10 {
+                                tokio::time::sleep(Duration::from_millis(350)).await;
+                                invalidate_status_cache();
+                                if let Ok(s) = daemon_reachable().await {
+                                    next_state = s;
+                                    if matches!(next_state.as_str(), "Running" | "Starting" | "NeedsLogin" | "NeedsMachineAuth") {
+                                        break;
+                                    }
+                                }
+                            }
+                            match next_state.as_str() {
+                                "Running" => return Ok("已自动添加 Clash 绕过规则并连接到组网".into()),
+                                "Starting" => return Ok("已自动添加 Clash 绕过规则，正在建立组网连接…".into()),
+                                "NeedsLogin" => return Err("已自动添加 Clash 绕过规则，当前设备需要登录，请点击「浏览器登录」完成验证。".into()),
+                                _ => fix_note = format!("\n已尝试自动写入 Clash 绕过规则并重试，当前状态仍为 {next_state}。"),
+                            }
+                        }
+                        Err(e) => fix_note = format!("\n自动修复 Clash 规则未成功：{e}"),
+                    }
+                }
+                return Err(format!(
+                    "无法连接 Tailscale 控制面：本机代理（Clash/Mihomo）将 {host} 解析为 Fake-IP（{fake_ip}），导致组网内核无法同步状态而停留在「未连接」。请在代理软件的 fake-ip-filter 中加入 *.tailscale.com、*.tailscale.io、*.ts.net（或关闭 TUN Fake-IP）后重试。{fix_note}"
+                ));
+            }
+            if final_state == "Starting" {
+                return Ok("正在建立组网连接，请稍候…".into());
+            }
+            if let Some(s) = st.filter(|x| !x.health.is_empty()) {
+                return Err(format!(
+                    "连接未生效（内核仍处于 {final_state}）：{}。请检查网络或代理设置后重试。",
+                    s.health.join("；")
+                ));
+            }
+            Err(format!("连接请求已发送，但组网内核仍处于 {final_state} 未上线。请前往「网络体检医生」排查控制面连通性。"))
+        }
+    }
+}
 
 static IP_FORWARD_CACHE: Mutex<Option<(Instant, IpForwardHint)>> = Mutex::new(None);
 
@@ -106,24 +217,13 @@ pub async fn set_running(want: bool) -> Result<String, String> {
             let cur_state = daemon_reachable().await.unwrap_or_default();
             if cur_state == "NoState" {
                 let next = kick_ipn_nonblocking().await?;
-                invalidate_status_cache();
-                if next == "NeedsLogin" {
-                    return Err("当前设备需要登录，请点击「浏览器登录」完成验证。".into());
-                }
-                return Ok(format!("已发起组网连接（状态：{next}）"));
+                return evaluate_connect_state(&next, true).await;
             }
-            if cur_state == "NeedsLogin" {
-                return Err("当前设备需要登录，请点击「浏览器登录」完成验证。".into());
-            }
-            return Ok("已连接组网".into());
+            return evaluate_connect_state(&cur_state, true).await;
         }
 
         let state = kick_ipn_nonblocking().await?;
-        invalidate_status_cache();
-        if state == "NeedsLogin" {
-            return Err("当前设备需要登录，请点击「浏览器登录」完成验证。".into());
-        }
-        Ok(format!("已发起组网连接（状态：{state}）"))
+        evaluate_connect_state(&state, true).await
     } else {
         let patch = json!({
             "WantRunning": false,
@@ -361,5 +461,20 @@ pub async fn enable_ip_forward() -> Result<IpForwardHint, String> {
 
         invalidate_ip_forward_cache();
         Ok(ip_forward_hint().await)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_fake_ip_v4_range() {
+        assert!(is_fake_ip_v4(Ipv4Addr::new(198, 18, 2, 190)));
+        assert!(is_fake_ip_v4(Ipv4Addr::new(198, 19, 0, 1)));
+        assert!(!is_fake_ip_v4(Ipv4Addr::new(198, 17, 255, 254)));
+        assert!(!is_fake_ip_v4(Ipv4Addr::new(198, 20, 0, 1)));
+        assert_eq!(control_host_from_url(""), "controlplane.tailscale.com");
+        assert_eq!(control_host_from_url("https://hs.example.com:8443/api"), "hs.example.com");
     }
 }

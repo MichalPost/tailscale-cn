@@ -45,6 +45,14 @@ pub async fn ts_enable_ip_forward() -> Result<IpForwardHint, String> {
 }
 
 #[tauri::command]
+pub async fn ts_fix_clash_bypass(
+    controller_url: Option<String>,
+    secret: Option<String>,
+) -> Result<String, String> {
+    tailscale::auto_fix_clash_tailscale_bypass(controller_url, secret).await
+}
+
+#[tauri::command]
 pub async fn ts_lock_action(action: String, key_arg: String) -> Result<String, String> {
     tailscale::lock_action(action, key_arg).await
 }
