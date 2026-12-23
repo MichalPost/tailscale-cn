@@ -1,6 +1,7 @@
-//! 网络诊断、连通性探测（支持 µs/ms/s 结构化 Ping）、出口建议与交互式 Tailnet Lock 密钥治理。
+//! 网络诊断、连通性探测（支持 µs/ms/s 结构化 Ping，精准区分直连 / DERP 中继 / 节点中继）、出口建议与交互式 Tailnet Lock 密钥治理。
 
 use crate::tailscale::cli::{run_cli_async, run_cli_timeout, SLOW_CLI_TIMEOUT};
+use crate::tailscale::direct::parse_ping_line;
 use crate::tailscale::status::get_status;
 use crate::tailscale::types::{LockGuide, PingResultView};
 use std::time::Duration;
@@ -8,49 +9,12 @@ use std::time::Duration;
 pub fn parse_ping_output(target: &str, raw: &str) -> PingResultView {
     let line = raw
         .lines()
+        .rev()
         .find(|l| l.contains("pong from"))
         .unwrap_or_else(|| raw.lines().next().unwrap_or(""));
-
-    let latency_ms = line.rsplit(" in ").next().and_then(|tail| {
-        let s = tail.trim();
-        if let Some(num) = s.strip_suffix("ms") {
-            num.trim().parse::<f64>().ok()
-        } else if let Some(num) = s.strip_suffix("µs").or_else(|| s.strip_suffix("us")) {
-            num.trim().parse::<f64>().ok().map(|us| us / 1000.0)
-        } else if let Some(num) = s.strip_suffix('s') {
-            num.trim().parse::<f64>().ok().map(|sec| sec * 1000.0)
-        } else {
-            None
-        }
-    });
-
-    let via_part = line
-        .split(" via ")
-        .nth(1)
-        .and_then(|v| v.split(" in ").next())
-        .unwrap_or("")
-        .trim();
-
-    let is_derp = via_part.starts_with("DERP(") || via_part.to_ascii_lowercase().contains("derp");
-    let relay = if let Some(inner) = via_part.strip_prefix("DERP(") {
-        inner.trim_end_matches(')').to_string()
-    } else {
-        String::new()
-    };
-    let endpoint = if !is_derp {
-        via_part.to_string()
-    } else {
-        String::new()
-    };
-
-    PingResultView {
-        target: target.to_string(),
-        latency_ms,
-        direct: !via_part.is_empty() && !is_derp,
-        endpoint,
-        relay,
-        raw: raw.trim().to_string(),
-    }
+    let mut parsed = parse_ping_line(target, line);
+    parsed.raw = raw.trim().to_string();
+    parsed
 }
 
 pub async fn ping_peer(target: &str) -> Result<String, String> {
@@ -226,7 +190,7 @@ pub async fn whois(target: String) -> Result<String, String> {
 pub async fn dns_query(name: String) -> Result<String, String> {
     let n = name.trim();
     if n.is_empty() || n.starts_with('-') {
-        return Err("请填写要解析的 MagicDNS 域名或主机名".into());
+        return Err("请填写要解析的组网 DNS (MagicDNS) 域名或主机名".into());
     }
     if let Ok(out) = run_cli_async(&["dns", "query", n]).await {
         if !out.trim().is_empty() {
@@ -235,7 +199,7 @@ pub async fn dns_query(name: String) -> Result<String, String> {
     }
     let (who, ping) = tokio::join!(whois(n.to_string()), ping_peer(n));
     Ok(format!(
-        "MagicDNS 连通性与身份核验：\n\n[身份查询 Whois]\n{}\n\n[路径探测 Ping]\n{}",
+        "组网 DNS (MagicDNS) 连通性与身份核验：\n\n[身份查询 Whois]\n{}\n\n[路径探测 Ping]\n{}",
         who.unwrap_or_else(|e| format!("未命中：{e}")).trim(),
         ping.unwrap_or_else(|e| format!("未连通：{e}")).trim()
     ))
@@ -245,7 +209,7 @@ pub async fn client_update_check() -> Result<String, String> {
     match run_cli_async(&["update", "--check"]).await {
         Ok(out) => Ok(out),
         Err(e) => Ok(format!(
-            "内嵌开源编译版内核不走官方 MSI 在线更新通道（{}）。请在「偏好」或「关于」页使用「检查 TailCN 更新」统一升级安装包。",
+            "内嵌内核不走官方 MSI 在线更新通道（{}）。请在「偏好」或「关于」页使用「检查 TailCN 更新」统一升级安装包。",
             e.lines().next().unwrap_or("已禁用自更新")
         )),
     }
@@ -275,11 +239,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_direct_derp_and_microsecond_ping_lines() {
+    fn parses_direct_derp_peer_relay_and_microsecond_ping_lines() {
         let derp = parse_ping_output("nas", "pong from nas (100.64.0.2) via DERP(tok) in 42ms");
         assert_eq!(derp.latency_ms, Some(42.0));
         assert!(!derp.direct);
         assert_eq!(derp.relay, "tok");
+
+        let relay = parse_ping_output(
+            "edge",
+            "pong from edge (100.64.0.5) via peer-relay(198.51.100.167:7777:vni:7) in 25ms",
+        );
+        assert!(!relay.direct);
+        assert!(relay.relay.starts_with("peer-relay("));
 
         let fast = parse_ping_output(
             "lan",

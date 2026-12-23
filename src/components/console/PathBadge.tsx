@@ -35,7 +35,7 @@ export function PathBadge({
 
   return (
     <Badge variant={variant} className={cn("gap-1.5", className)}>
-      <span className={cn("size-1.5 rounded-full", dotClass)} aria-hidden />
+      <span className={cn("size-1.5 shrink-0 rounded-full", dotClass)} aria-hidden />
       {pathKindLabel(kind)}
     </Badge>
   );

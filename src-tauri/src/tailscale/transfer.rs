@@ -144,14 +144,14 @@ fn zip_directory_pure_rust(dir: &Path, stage_dir: &Path) -> Result<PathBuf, Stri
     let zip_path = unique_zip_target(stage_dir, folder_name);
     let file = std::fs::File::create(&zip_path)
         .map_err(|e| format!("无法创建临时 ZIP 文件：{e}"))?;
-    let mut writer = ZipWriter::new(BufWriter::new(file));
+    let mut writer = ZipWriter::new(BufWriter::with_capacity(256 * 1024, file));
 
-    let file_opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-    let dir_opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    let deflate_opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    let store_opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
 
     let mut files = 0usize;
     let mut total_bytes = 0u64;
-    let mut buf = [0u8; 64 * 1024];
+    let mut buf = [0u8; 128 * 1024];
 
     for entry_res in WalkDir::new(dir).follow_links(false) {
         let entry = entry_res.map_err(|e| format!("遍历目录失败：{e}"))?;
@@ -166,7 +166,7 @@ fn zip_directory_pure_rust(dir: &Path, stage_dir: &Path) -> Result<PathBuf, Stri
 
         if entry.file_type().is_dir() {
             writer
-                .add_directory_from_path(&arc_path, dir_opts)
+                .add_directory_from_path(&arc_path, store_opts)
                 .map_err(|e| format!("写入 ZIP 目录项失败：{e}"))?;
             continue;
         }
@@ -185,8 +185,22 @@ fn zip_directory_pure_rust(dir: &Path, stage_dir: &Path) -> Result<PathBuf, Stri
             return Err("单个文件夹超过 4GB 安全上限，请先手动分卷压缩。".into());
         }
 
+        let is_precompressed = entry
+            .path()
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|ext| {
+                matches!(
+                    ext.to_ascii_lowercase().as_str(),
+                    "zip" | "7z" | "rar" | "gz" | "bz2" | "xz" | "zst" | "mp4" | "mkv" | "mov"
+                        | "avi" | "webm" | "mp3" | "flac" | "jpg" | "jpeg" | "png" | "webp"
+                        | "avif" | "pdf" | "docx" | "xlsx" | "pptx"
+                )
+            })
+            .unwrap_or(false);
+        let opts = if is_precompressed { store_opts } else { deflate_opts };
         writer
-            .start_file_from_path(&arc_path, file_opts)
+            .start_file_from_path(&arc_path, opts)
             .map_err(|e| format!("写入 ZIP 文件头失败：{e}"))?;
         let mut src = std::fs::File::open(entry.path())
             .map_err(|e| format!("打开待压缩文件失败：{e}"))?;

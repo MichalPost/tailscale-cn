@@ -7,7 +7,7 @@
 @theme inline {
   --font-sans: "Geist Variable", "PingFang SC", "Microsoft YaHei UI", "HarmonyOS Sans SC", "Noto Sans SC", ui-sans-serif, system-ui, sans-serif;
   --font-heading: var(--font-sans);
-  --font-mono: "Geist Mono", "Cascadia Mono", "JetBrains Mono", "Consolas", "Microsoft YaHei UI", ui-monospace, SFMono-Regular, monospace;
+  --font-mono: "Cascadia Mono", "JetBrains Mono", "Consolas", "Microsoft YaHei UI", ui-monospace, SFMono-Regular, monospace;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-sidebar: var(--sidebar);
@@ -63,6 +63,11 @@
   50% { opacity: 0.72; transform: scale(1.06); }
 }
 
+@keyframes dash-flow {
+  from { stroke-dashoffset: 18; }
+  to { stroke-dashoffset: 0; }
+}
+
 /* 圆角与密度全局令牌 */
 :root {
   --radius: 0.52rem;
@@ -76,7 +81,7 @@
 :root[data-density="compact"] {
   --page-gap: 0.75rem;
   --card-pad: 0.78rem;
-  font-size: 15px;
+  font-size: 15.5px;
 }
 :root[data-density="default"] {
   --page-gap: 1rem;
@@ -386,9 +391,26 @@
     background-color: var(--background);
   }
   .surface-elevated {
-    box-shadow:
-      0 1px 2px 0 color-mix(in oklch, var(--foreground) 4%, transparent),
-      0 0 0 1px color-mix(in oklch, var(--border) 60%, transparent);
+    box-shadow: 0 1px 2px 0 color-mix(in oklch, var(--foreground) 5%, transparent);
+  }
+  .bento-card {
+    background-color: var(--card);
+    border: 1px solid var(--border);
+    box-shadow: 0 1px 2px 0 color-mix(in oklch, var(--foreground) 4%, transparent);
+    transition: border-color 140ms ease, box-shadow 140ms ease;
+  }
+  .bento-card:hover {
+    border-color: color-mix(in oklch, var(--primary) 34%, var(--border));
+  }
+  .status-rail-primary { border-left: 2px solid var(--primary); }
+  .status-rail-success { border-left: 2px solid var(--success); }
+  .status-rail-warning { border-left: 2px solid var(--warning); }
+  .status-rail-info { border-left: 2px solid var(--info); }
+  .status-rail-destructive { border-left: 2px solid var(--destructive); }
+  .metric-value {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1, "cv02" 1, "cv11" 1;
+    letter-spacing: -0.015em;
   }
   .mesh-grid-bg {
     background-image: radial-gradient(
@@ -398,6 +420,14 @@
     background-size: 18px 18px;
   }
   .animate-radar-pulse {
+    transform-box: fill-box;
+    transform-origin: center;
     animation: radar-pulse 2.8s ease-in-out infinite;
+  }
+  .animate-dash-flow {
+    animation: dash-flow 1.2s linear infinite;
+  }
+  .animate-dash-flow-fast {
+    animation: dash-flow 0.65s linear infinite;
   }
 }

@@ -40,7 +40,7 @@ export function SegmentedControl<T extends string>({
             aria-pressed={active}
             onClick={() => onChange(opt.value)}
             className={cn(
-              "inline-flex min-h-7.5 items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-xs leading-snug font-medium whitespace-nowrap transition-all",
+              "inline-flex min-h-7.5 min-w-0 max-w-full items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-xs leading-snug font-medium whitespace-nowrap transition-all",
               active
                 ? "border border-border/70 bg-card text-foreground shadow-2xs"
                 : "border border-transparent text-muted-foreground hover:text-foreground",
@@ -50,7 +50,7 @@ export function SegmentedControl<T extends string>({
             {typeof opt.count === "number" ? (
               <span
                 className={cn(
-                  "rounded px-1.5 py-0.5 text-[11px] leading-none tabular-nums",
+                  "rounded px-1.5 py-0.5 text-[11px] leading-normal tabular-nums",
                   active
                     ? "bg-accent text-accent-foreground"
                     : "bg-background/70 text-muted-foreground",

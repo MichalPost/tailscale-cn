@@ -87,7 +87,7 @@ export function NodeAttrsEditor({
           ))}
         </div>
 
-        <div className="grid gap-2.5 @md/page:grid-cols-[1fr_1fr_auto]">
+        <div className="grid gap-2.5 @2xl/page:grid-cols-[1fr_1fr_auto]">
           <Input
             className="font-mono text-xs"
             placeholder="目标（如 autogroup:member, tag:server）"
@@ -206,7 +206,7 @@ export function AutoApproversEditor({
 
         <div className="space-y-2 border-t border-border/70 pt-3">
           <Label className="text-xs">新增子网 CIDR 自动审批映射</Label>
-          <div className="grid gap-2 @md/page:grid-cols-[180px_1fr_auto]">
+          <div className="grid gap-2 @2xl/page:grid-cols-[180px_1fr_auto]">
             <Input
               className="font-mono text-xs"
               placeholder="192.168.1.0/24"
@@ -297,7 +297,7 @@ export function AclSimulatorPanel({ policy }: { policy: AclPolicy }) {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4 text-xs">
-        <div className="grid gap-2.5 @md/page:grid-cols-4">
+        <div className="grid gap-2.5 @md/page:grid-cols-2 @2xl/page:grid-cols-4">
           <div className="space-y-1">
             <Label className="text-xs">发起源 (Source)</Label>
             <Input

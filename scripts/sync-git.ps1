@@ -20,56 +20,54 @@ if (Get-Command bun -ErrorAction SilentlyContinue) {
   bun install
 }
 
-# 3. 校验全部新增模块化核心文件已完整解压到位（杜绝 Git 漏提交触发 TS2307 或 Rust mod 缺失）
+# 3. 校验全部新增模块化核心文件已完整解压到位（杜绝漏文件触发 CI 报错）
 $required = @(
   ".github/workflows/windows-build.yml",
   "scripts/prepare-windows-kernel.sh",
   "public/theme-init.js",
   "src/components/PageRouter.tsx",
   "src/components/CommandPalette.tsx",
+  "src/lib/trayIconBadge.ts",
+  "src/components/tray/TrayFlyoutApp.tsx",
+  "src/components/tray/TrayHeroHeader.tsx",
+  "src/components/tray/TrayPeersTab.tsx",
+  "src/components/tray/TrayExitAndToggles.tsx",
+  "src/components/direct/DirectTransitionChip.tsx",
+  "src/components/direct/OverviewDirectBentoCard.tsx",
+  "src/components/direct/PeerDirectUpgradeRow.tsx",
   "src/components/topology/TopologyCanvas.tsx",
   "src/components/devices/PeerInspectorDrawer.tsx",
   "src/components/devices/PingSparkbar.tsx",
   "src/components/ui/sheet.tsx",
   "src/components/ui/kbd.tsx",
   "src/components/ui/code.tsx",
+  "src/lib/directTypes.ts",
   "src/lib/tailscaleTypes.ts",
   "src/lib/useTailscaleRuntime.ts",
   "src/lib/theme.ts",
   "src/lib/telemetry.ts",
+  "src/lib/topologyGeometry.ts",
   "src/lib/topologyLayout.ts",
   "src/lib/validators.ts",
   "src/lib/hujsonPreserve.ts",
+  "src/lib/aclTemplates.ts",
   "src/lib/aclSimulator.ts",
-  "src/components/console/PageHeader.tsx",
-  "src/components/console/PathBadge.tsx",
-  "src/components/console/InlineConfirmButton.tsx",
-  "src/components/console/SegmentedControl.tsx",
-  "src/components/console/SettingRow.tsx",
-  "src/components/console/ConsoleOutput.tsx",
-  "src/components/console/HealthAlertBanner.tsx",
-  "src/components/console/IpForwardBanner.tsx",
-  "src/components/console/ThroughputSparkline.tsx",
+  "src/lib/v2Engines.test.ts",
+  "src/pages/DirectPage.tsx",
+  "src/pages/direct/DirectBentoStrip.tsx",
+  "src/pages/direct/DirectPeerPathList.tsx",
+  "src/pages/direct/SymmetricNatEscapeCard.tsx",
   "src/pages/TopologyPage.tsx",
-  "src/pages/cloud/AclWorkbench.tsx",
-  "src/pages/cloud/AclVisualEditor.tsx",
-  "src/pages/cloud/AclExtraEditors.tsx",
-  "src/pages/cloud/CloudDevicesPanel.tsx",
-  "src/pages/cloud/CloudDnsAndSettings.tsx",
-  "src/pages/cloud/CloudInvitesPanel.tsx",
-  "src/pages/cloud/CloudOpsPanels.tsx",
-  "src/pages/cloud/CloudUsersAndKeys.tsx",
-  "src/pages/cloud/CredentialsCard.tsx",
-  "src/pages/cloud/OpenApiExplorer.tsx",
-  "src/pages/devices/DeviceCardRow.tsx",
-  "src/pages/drive/DriveMountCard.tsx",
-  "src/pages/files/InboxAndHistoryCards.tsx",
-  "src/pages/serve/ServeMappingList.tsx",
-  "src/pages/tools/DerpLatencyCard.tsx",
-  "src/pages/tools/DoctorAndLockCards.tsx",
+  "src/pages/prefs/ClientUpdateCard.tsx",
+  "src/pages/serve/ServePresetsBar.tsx",
+  "src/pages/cloud/dnsPresets.ts",
+  "src/pages/cloud/CloudSecuritySettingsCard.tsx",
+  "src/pages/cloud/CloudDeviceDetailForm.tsx",
   "src-tauri/src/api.rs",
   "src-tauri/src/tailscale.rs",
   "src-tauri/src/commands/system.rs",
+  "src-tauri/src/tailscale/direct.rs",
+  "src-tauri/src/tailscale/netcheck_parse.rs",
   "src-tauri/src/tailscale/ports.rs",
   "src-tauri/src/tailscale/drive_mount.rs",
   "src-tauri/src/tailscale/quick_connect.rs",
@@ -82,10 +80,10 @@ foreach ($r in $required) {
   if (-not (Test-Path $r)) { $missing += $r }
 }
 if ($missing.Count -gt 0) {
-  Write-Error "缺少以下模块化文件，请确认已将压缩包直接解压到仓库根目录：`n$($missing -join "`n")"
+  Write-Error "缺少以下模块化文件，请确认已将压缩包完整覆盖解压到仓库根目录：`n$($missing -join "`n")"
   exit 1
 }
 
 git add -A
-Write-Host "[ok] 所有前后端新增模块、Tauri 2.12 锁定依赖与极速 CI 流水线已完整暂存：" -ForegroundColor Green
+Write-Host "[ok] 所有 v3.0 直连攻坚模块、响应式 UI 重构、测试套件与极速 CI 流水线已完整暂存：" -ForegroundColor Green
 git status -s

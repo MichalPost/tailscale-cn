@@ -37,7 +37,7 @@ export function ConsoleOutput({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-card/85 px-3 py-1.5">
         <span
           className={cn(
-            "text-xs leading-snug font-medium",
+            "min-w-0 text-xs leading-snug font-medium break-words",
             isError ? "text-destructive" : "text-muted-foreground",
           )}
         >

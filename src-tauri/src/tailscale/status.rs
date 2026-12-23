@@ -1,4 +1,4 @@
-//! 状态读取与路径分类（全量提取 Health 告警、后量子 ML-KEM-768 协议标识、节点地理位置、子网路由与 10 分钟 DERP 区域映射内存缓存）。
+//! 状态读取与路径分类（O(U+P) 用户索引、零 `Value::clone` 借用解析、`sort_by_cached_key` 排序与 `Arc<StatusView>` 内存缓存）。
 
 use crate::tailscale::cli::{daemon_program, run_cli_async};
 use crate::tailscale::localapi;
@@ -8,10 +8,10 @@ use crate::tailscale::types::{
 };
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-static STATUS_CACHE: Mutex<Option<(Instant, StatusView)>> = Mutex::new(None);
+static STATUS_CACHE: Mutex<Option<(Instant, Arc<StatusView>)>> = Mutex::new(None);
 static STATUS_FLIGHT_GATE: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 static DERP_MAP_CACHE: Mutex<Option<(Instant, HashMap<String, String>)>> = Mutex::new(None);
 
@@ -22,11 +22,11 @@ fn status_gate() -> &'static tokio::sync::Mutex<()> {
     STATUS_FLIGHT_GATE.get_or_init(|| tokio::sync::Mutex::new(()))
 }
 
-fn read_cached_status() -> Option<StatusView> {
+fn read_cached_status() -> Option<Arc<StatusView>> {
     let guard = STATUS_CACHE.lock().ok()?;
     let (at, cached) = guard.as_ref()?;
     if at.elapsed() < STATUS_CACHE_TTL {
-        Some(cached.clone())
+        Some(Arc::clone(cached))
     } else {
         None
     }
@@ -113,6 +113,7 @@ fn map_node(v: &Value, is_self: bool, user_name: &str, is_self_user: bool) -> Pe
         .and_then(Value::as_array)
         .map(|a| !a.is_empty())
         .unwrap_or(false);
+    let path_kind = classify_path(online, active, &cur_addr, &peer_relay, is_self).to_string();
 
     PeerView {
         id: str_field(v, "ID"),
@@ -123,9 +124,9 @@ fn map_node(v: &Value, is_self: bool, user_name: &str, is_self_user: bool) -> Pe
         os: str_field(v, "OS"),
         ips,
         relay: str_field(v, "Relay"),
-        cur_addr: cur_addr.clone(),
-        peer_relay: peer_relay.clone(),
-        path_kind: classify_path(online, active, &cur_addr, &peer_relay, is_self).to_string(),
+        cur_addr,
+        peer_relay,
+        path_kind,
         rx_bytes: v.get("RxBytes").and_then(Value::as_u64).unwrap_or(0),
         tx_bytes: v.get("TxBytes").and_then(Value::as_u64).unwrap_or(0),
         exit_node: bool_field(v, "ExitNode"),
@@ -149,7 +150,7 @@ fn map_node(v: &Value, is_self: bool, user_name: &str, is_self_user: bool) -> Pe
 
 pub fn parse_prefs_value(v: &Value) -> PrefsView {
     let advertise = str_array_field(v, "AdvertiseRoutes");
-    let auto = v.get("AutoUpdate").cloned().unwrap_or(Value::Null);
+    let auto = v.get("AutoUpdate");
     let relay_port = v
         .get("RelayServerPort")
         .and_then(|x| {
@@ -165,10 +166,7 @@ pub fn parse_prefs_value(v: &Value) -> PrefsView {
         .get("RelayServerStaticEndpoints")
         .and_then(|x| {
             if let Some(arr) = x.as_array() {
-                let items: Vec<String> = arr
-                    .iter()
-                    .filter_map(|i| i.as_str().map(|s| s.to_string()))
-                    .collect();
+                let items: Vec<&str> = arr.iter().filter_map(Value::as_str).collect();
                 Some(items.join(","))
             } else {
                 x.as_str().map(|s| s.to_string())
@@ -205,8 +203,14 @@ pub fn parse_prefs_value(v: &Value) -> PrefsView {
         logged_out: bool_field(v, "LoggedOut"),
         hostname: str_field(v, "Hostname"),
         control_url: str_field(v, "ControlURL"),
-        auto_update_check: auto.get("Check").and_then(Value::as_bool).unwrap_or(false),
-        auto_update_apply: auto.get("Apply").and_then(Value::as_bool).unwrap_or(false),
+        auto_update_check: auto
+            .and_then(|a| a.get("Check"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        auto_update_apply: auto
+            .and_then(|a| a.get("Apply"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         unattended: bool_field(v, "ForceDaemon") || bool_field(v, "Unattended"),
         nickname: str_field(v, "Nickname"),
         snat_subnet_routes: snat,
@@ -216,25 +220,30 @@ pub fn parse_prefs_value(v: &Value) -> PrefsView {
     }
 }
 
-fn resolve_user(raw: &Value, user_id: Option<u64>) -> AccountView {
-    let mut account = AccountView::default();
+fn index_users(raw: &Value) -> (HashMap<u64, AccountView>, Option<AccountView>) {
+    let mut index = HashMap::new();
+    let mut fallback = None;
     if let Some(map) = raw.get("User").and_then(Value::as_object) {
-        let pick = if let Some(id) = user_id {
-            let id_str = id.to_string();
-            map.get(&id_str).or_else(|| {
-                map.values()
-                    .find(|u| u.get("ID").and_then(Value::as_u64) == Some(id))
-            })
-        } else {
-            map.values().next()
-        };
-        if let Some(u) = pick {
-            account.login_name = str_field(u, "LoginName");
-            account.display_name = str_field(u, "DisplayName");
-            account.profile_pic_url = str_field(u, "ProfilePicURL");
+        index.reserve(map.len());
+        for (k, u) in map {
+            let acct = AccountView {
+                login_name: str_field(u, "LoginName"),
+                display_name: str_field(u, "DisplayName"),
+                profile_pic_url: str_field(u, "ProfilePicURL"),
+            };
+            if fallback.is_none() {
+                fallback = Some(acct.clone());
+            }
+            if let Some(id) = u
+                .get("ID")
+                .and_then(Value::as_u64)
+                .or_else(|| k.parse::<u64>().ok())
+            {
+                index.insert(id, acct);
+            }
         }
     }
-    account
+    (index, fallback)
 }
 
 pub fn summarize(peers: &[PeerView], self_online: bool) -> PathSummary {
@@ -260,9 +269,9 @@ pub fn summarize(peers: &[PeerView], self_online: bool) -> PathSummary {
 
 fn admin_console_url(control_url: &str) -> String {
     let base = if control_url.trim().is_empty() {
-        "https://login.tailscale.com".to_string()
+        "https://login.tailscale.com"
     } else {
-        control_url.trim_end_matches('/').to_string()
+        control_url.trim_end_matches('/')
     };
     if base.contains("login.tailscale.com") || base.contains("controlplane.tailscale.com") {
         "https://login.tailscale.com/admin/machines".into()
@@ -272,31 +281,36 @@ fn admin_console_url(control_url: &str) -> String {
 }
 
 fn build_status_view(raw: Value, prefs_val: Option<Value>, source: &str) -> StatusView {
-    let self_node = raw.get("Self").cloned().unwrap_or(Value::Null);
+    let (user_map, first_user) = index_users(&raw);
+    let empty_val = Value::Null;
+    let self_node = raw.get("Self").unwrap_or(&empty_val);
     let self_uid = self_node.get("UserID").and_then(Value::as_u64);
-    let account = resolve_user(&raw, self_uid);
-    let self_view = map_node(&self_node, true, &account.display_name, true);
+    let account = self_uid
+        .and_then(|id| user_map.get(&id).cloned())
+        .or(first_user)
+        .unwrap_or_default();
+    let self_view = map_node(self_node, true, &account.display_name, true);
 
     let mut peers = Vec::new();
     if let Some(map) = raw.get("Peer").and_then(Value::as_object) {
         peers.reserve(map.len());
         for (_k, v) in map {
             let uid = v.get("UserID").and_then(Value::as_u64);
-            let u = resolve_user(&raw, uid);
-            let label = if !u.display_name.is_empty() {
-                u.display_name
-            } else {
-                u.login_name
-            };
+            let label = uid
+                .and_then(|id| user_map.get(&id))
+                .map(|u| {
+                    if !u.display_name.is_empty() {
+                        u.display_name.as_str()
+                    } else {
+                        u.login_name.as_str()
+                    }
+                })
+                .unwrap_or("");
             let same_user = self_uid.is_some() && uid == self_uid;
-            peers.push(map_node(v, false, &label, same_user));
+            peers.push(map_node(v, false, label, same_user));
         }
     }
-    peers.sort_by(|a, b| {
-        b.online
-            .cmp(&a.online)
-            .then_with(|| a.hostname.to_ascii_lowercase().cmp(&b.hostname.to_ascii_lowercase()))
-    });
+    peers.sort_by_cached_key(|p| (!p.online, p.hostname.to_ascii_lowercase()));
 
     let prefs = prefs_val
         .as_ref()
@@ -361,7 +375,7 @@ fn build_status_view(raw: Value, prefs_val: Option<Value>, source: &str) -> Stat
     }
 }
 
-pub async fn get_status() -> Result<StatusView, String> {
+pub async fn get_status_arc() -> Result<Arc<StatusView>, String> {
     if let Some(hit) = read_cached_status() {
         return Ok(hit);
     }
@@ -390,10 +404,16 @@ pub async fn get_status() -> Result<StatusView, String> {
         build_status_view(raw, prefs_val, "cli")
     };
 
+    let arc = Arc::new(view);
     if let Ok(mut guard) = STATUS_CACHE.lock() {
-        *guard = Some((Instant::now(), view.clone()));
+        *guard = Some((Instant::now(), Arc::clone(&arc)));
     }
-    Ok(view)
+    Ok(arc)
+}
+
+pub async fn get_status() -> Result<StatusView, String> {
+    let arc = get_status_arc().await?;
+    Ok((*arc).clone())
 }
 
 /// 从 LocalAPI `/localapi/v0/derpmap` 拉取当前生效的 DERP 中继区域代码 -> 城市名称映射（带 10 分钟内存缓存避免 ~90KB JSON 重复反序列化）。

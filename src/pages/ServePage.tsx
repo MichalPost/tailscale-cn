@@ -40,19 +40,20 @@ import {
 } from "@/lib/tailscale";
 import { ServeTargetSchema, validateField } from "@/lib/validators";
 import { ServeMappingList } from "@/pages/serve/ServeMappingList";
+import { ServePresetsBar } from "@/pages/serve/ServePresetsBar";
 
 type ScopeMode = "serve" | "funnel";
 type ProtoMode = "https" | "http" | "tcp";
 
 const SCOPE_OPTIONS: ReadonlyArray<{ value: ScopeMode; label: string }> = [
-  { value: "serve", label: "仅组网访问 (Serve)" },
+  { value: "serve", label: "组网服务分享 (Serve)" },
   { value: "funnel", label: "公网暴露 (Funnel)" },
 ];
 
 const PROTO_OPTIONS: ReadonlyArray<{ value: ProtoMode; label: string }> = [
   { value: "https", label: "HTTPS (自动 TLS 证书)" },
-  { value: "http", label: "HTTP (明文内网)" },
-  { value: "tcp", label: "TCP 端口直通" },
+  { value: "http", label: "HTTP (明文组网)" },
+  { value: "tcp", label: "TCP 端口转发" },
 ];
 
 const FUNNEL_PORTS = ["443", "8443", "10000"] as const;
@@ -191,12 +192,12 @@ export function ServePage({
     status?.selfDns?.replace(/\.$/, "") ||
     (status?.selfHost && status?.magicDnsSuffix
       ? `${status.selfHost}.${status.magicDnsSuffix}`
-      : "<本机 MagicDNS 域名>");
+      : "<本机组网 DNS 域名>");
 
   return (
     <PageContainer>
       <PageHeader
-        title="服务暴露 (Serve / Funnel)"
+        title="组网服务分享 (Serve / Funnel)"
         badge={
           <Badge variant={isFunnel ? "warning" : "info"}>
             {isFunnel ? "公网暴露 (Funnel)" : "组网服务分享 (Serve)"}
@@ -227,14 +228,14 @@ export function ServePage({
         }
       />
 
-      <Card>
+      <Card elevated>
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <CardTitle>新建反向代理 / 端口转发</CardTitle>
+            <div className="min-w-0">
+              <CardTitle>新建反向代理 / 端口映射</CardTitle>
               <CardDescription>
                 底层使用 <InlineCode>--bg --set-path</InlineCode>{" "}
-                守护进程常驻托管，关闭界面依然在线。
+                组网服务常驻托管，关闭窗口依然在线。
               </CardDescription>
             </div>
             <SegmentedControl
@@ -247,14 +248,21 @@ export function ServePage({
         </CardHeader>
 
         <CardContent className="space-y-4">
-          {/* 新增：本机活跃监听端口雷达胶囊快选 */}
+          <ServePresetsBar
+            currentTarget={target}
+            onApplyPreset={(p) => {
+              setTarget(p.port);
+              setMountPath(p.path);
+            }}
+          />
+
           {localPorts.length > 0 ? (
             <div className="space-y-1.5 rounded-lg border border-border bg-muted/30 p-3">
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="font-semibold text-foreground">
-                  检测到本机活跃监听服务（点击一键填入转发目标）
+                  实测本机活跃监听端口（点击一键填入）
                 </span>
-                <Badge variant="neutral">{localPorts.length} 个端口</Badge>
+                <Badge variant="neutral">{localPorts.length} 个活跃端口</Badge>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {localPorts.slice(0, 14).map((lp) => {
@@ -285,17 +293,17 @@ export function ServePage({
             <div className="flex items-start gap-2.5 rounded-md border border-warning/40 bg-warning-subtle/50 px-3 py-2.5 text-xs text-warning-subtle-foreground">
               <ShieldAlert className="mt-0.5 size-4 shrink-0 text-warning" />
               <div className="space-y-0.5 leading-relaxed">
-                <p className="font-semibold">公网暴露安全提示</p>
+                <p className="font-semibold">公网暴露 (Funnel) 安全提示</p>
                 <p>
-                  开启 Funnel 后，公网任何知道 <InlineCode>{previewHost}</InlineCode>{" "}
-                  的用户均可直接访问该服务。外部端口仅限 443 / 8443 / 10000，且须在云端策略授予{" "}
+                  开启公网暴露后，互联网上任何知道 <InlineCode>{previewHost}</InlineCode>{" "}
+                  的用户均可直接访问该服务。外部端口仅限 443 / 8443 / 10000，且须在云端访问控制策略中授予{" "}
                   <InlineCode>funnel</InlineCode> 节点属性。
                 </p>
               </div>
             </div>
           ) : null}
 
-          <div className="grid gap-3 @md/page:grid-cols-3">
+          <div className="grid gap-3 @xl/page:grid-cols-3">
             <div className="space-y-1.5">
               <Label className="text-xs">监听协议</Label>
               <Select
@@ -375,7 +383,7 @@ export function ServePage({
             <div className="flex flex-wrap gap-2">
               <Input
                 id="serve-target"
-                className="min-w-60 flex-1 font-mono text-xs"
+                className="min-w-52 flex-1 font-mono text-xs"
                 placeholder="例如 3000、http://127.0.0.1:11434 或 D:\Site\dist"
                 value={target}
                 aria-invalid={Boolean(targetErr)}

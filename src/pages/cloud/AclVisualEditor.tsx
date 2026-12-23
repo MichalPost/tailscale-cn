@@ -1,5 +1,7 @@
 import { useMemo, useState } from "react";
 import { CheckCircle2, Plus, Sparkles } from "lucide-react";
+import { toast } from "sonner";
+import { ZERO_TRUST_ACL_TEMPLATES } from "@/lib/aclTemplates";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -96,17 +98,35 @@ export function AclVisualEditor({
             <CardTitle>一键零信任场景预设模板</CardTitle>
           </div>
           <CardDescription>
-            幂等注入常用规则（含一键开通 Taildrive 网盘与 Funnel 公网暴露，自动去重且保留全部手写注释）。
+            幂等注入零信任Starter模板（个人全互通、NAS 隔离、研发运维 RBAC、共享网盘与公网暴露，保留全部 HuJSON 注释）。
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap gap-2">
-          {PRESETS.map((p) => (
-            <Hint key={p.id} content={p.desc}>
+          {ZERO_TRUST_ACL_TEMPLATES.map((tpl) => (
+            <Hint key={tpl.id} content={tpl.desc}>
               <Button
                 size="xs"
                 variant="secondary"
                 disabled={disabled}
-                onClick={() => commit(p.apply(policy))}
+                onClick={() => {
+                  commit(tpl.apply(policy));
+                  toast.success(`已无损注入「${tpl.title}」模板，原有注释已完整保留`);
+                }}
+              >
+                + {tpl.title}
+              </Button>
+            </Hint>
+          ))}
+          {PRESETS.filter((p) => p.id === "ssh-servers").map((p) => (
+            <Hint key={p.id} content={p.desc}>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={disabled}
+                onClick={() => {
+                  commit(p.apply(policy));
+                  toast.success(`已无损注入「${p.title}」规则`);
+                }}
               >
                 + {p.title}
               </Button>

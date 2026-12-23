@@ -1,5 +1,5 @@
 import { useId, useOptimistic, useTransition } from "react";
-import { ArrowUpRight, RefreshCw } from "lucide-react";
+import { ArrowUpRight, RefreshCw, Zap } from "lucide-react";
 import { StatusDot, SurfaceAction } from "@/components/console/ActionPrimitives";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -29,6 +29,7 @@ export function ConclusionStrip({
   onToggle,
   onDrillDevices,
   onNavigateExit,
+  onNavigateDirect,
 }: {
   status: StatusView | null;
   refreshing: boolean;
@@ -37,6 +38,7 @@ export function ConclusionStrip({
   onToggle: (want: boolean) => void | Promise<unknown>;
   onDrillDevices?: (filter: DeviceDrillFilter) => void;
   onNavigateExit?: () => void;
+  onNavigateDirect?: () => void;
 }) {
   const switchId = useId();
   const backend = status?.backendState;
@@ -51,6 +53,7 @@ export function ConclusionStrip({
   const [pending, startTransition] = useTransition();
 
   const online = status?.pathSummary.online ?? 0;
+  const direct = status?.pathSummary.direct ?? 0;
   const derp = status?.pathSummary.derp ?? 0;
   const peerRelay = status?.pathSummary.peerRelay ?? 0;
   const exitDisplay = resolveExitNodeDisplay(status);
@@ -64,9 +67,9 @@ export function ConclusionStrip({
         : "neutral";
 
   return (
-    <div className="@container/strip rounded-lg border border-border bg-card px-4 py-3.5 surface-elevated">
+    <div className="@container/strip rounded-lg border border-border bg-card px-4 py-3.5 bento-card">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="min-w-0 space-y-1.5">
+        <div className="min-w-0 flex-1 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2 text-sm">
             {onDrillDevices ? (
               <SurfaceAction
@@ -92,9 +95,19 @@ export function ConclusionStrip({
 
             <span className="text-muted-foreground/50">·</span>
 
+            <SurfaceAction
+              hint="点击查看当前已建立直连的节点"
+              onClick={() => onDrillDevices?.("direct")}
+              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-success tabular-nums transition-colors hover:bg-success-subtle"
+            >
+              {direct} 条直连
+            </SurfaceAction>
+
+            <span className="text-muted-foreground/50">·</span>
+
             {onDrillDevices ? (
               <SurfaceAction
-                hint="点击下钻筛选当前走 DERP 中继的节点"
+                hint="点击筛选当前走 DERP 中继的节点"
                 onClick={() => onDrillDevices("derp")}
                 className={cn(
                   "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 tabular-nums transition-colors",
@@ -116,6 +129,17 @@ export function ConclusionStrip({
                 {derp} 条走 DERP 中继
               </span>
             )}
+
+            {derp > 0 && onNavigateDirect ? (
+              <SurfaceAction
+                hint="前往「直连攻坚」执行并发 Disco 打洞升级为直连"
+                onClick={onNavigateDirect}
+                className="inline-flex items-center gap-1 rounded-md border border-warning/45 bg-warning-subtle px-2 py-0.5 text-xs font-semibold text-warning transition-colors hover:opacity-90"
+              >
+                <Zap className="size-3 shrink-0" />
+                一键切直连
+              </SurfaceAction>
+            ) : null}
 
             {peerRelay > 0 ? (
               <>
@@ -155,7 +179,7 @@ export function ConclusionStrip({
             </Badge>
           </div>
 
-          <p className="text-xs text-muted-foreground">
+          <p className="text-xs leading-relaxed text-muted-foreground break-words">
             {daemonDown
               ? "组网服务未运行。请先点击上方横幅「启动服务」拉起后台进程，随后即可连接组网。"
               : needLogin

@@ -1,4 +1,4 @@
-//! 统一无黑框（CREATE_NO_WINDOW）异步/同步进程执行器与版本缓存。
+//! 统一无黑框（CREATE_NO_WINDOW）异步/同步进程执行器、二进制路径静态缓存与版本缓存。
 
 use std::ffi::OsStr;
 use std::path::PathBuf;
@@ -14,10 +14,43 @@ pub const DEFAULT_CLI_TIMEOUT: Duration = Duration::from_secs(10);
 pub const SLOW_CLI_TIMEOUT: Duration = Duration::from_secs(28);
 
 static KERNEL_DIR: OnceLock<PathBuf> = OnceLock::new();
+static RESOLVED_BINS: OnceLock<(PathBuf, Option<PathBuf>)> = OnceLock::new();
 static PROBE_CACHE: Mutex<Option<(Instant, Result<String, String>)>> = Mutex::new(None);
 
+fn resolve_binaries(dir: &PathBuf) -> (PathBuf, Option<PathBuf>) {
+    #[cfg(windows)]
+    let (cli_name, daemon_name) = ("tailscale.exe", "tailscaled.exe");
+    #[cfg(not(windows))]
+    let (cli_name, daemon_name) = ("tailscale", "tailscaled");
+
+    let bundled_cli = dir.join(cli_name);
+    let cli = if bundled_cli.is_file()
+        && bundled_cli.metadata().map(|m| m.len() > 64).unwrap_or(false)
+    {
+        bundled_cli
+    } else {
+        PathBuf::from("tailscale")
+    };
+
+    let bundled_daemon = dir.join(daemon_name);
+    let daemon = if bundled_daemon.is_file()
+        && bundled_daemon
+            .metadata()
+            .map(|m| m.len() > 64)
+            .unwrap_or(false)
+    {
+        Some(bundled_daemon)
+    } else {
+        None
+    };
+
+    (cli, daemon)
+}
+
 pub fn set_kernel_dir(dir: PathBuf) {
+    let resolved = resolve_binaries(&dir);
     let _ = KERNEL_DIR.set(dir);
+    let _ = RESOLVED_BINS.set(resolved);
 }
 
 pub fn kernel_dir() -> Option<&'static PathBuf> {
@@ -31,29 +64,21 @@ pub fn invalidate_probe_cache() {
 }
 
 pub fn cli_program() -> PathBuf {
+    if let Some((cli, _)) = RESOLVED_BINS.get() {
+        return cli.clone();
+    }
     if let Some(dir) = kernel_dir() {
-        #[cfg(windows)]
-        let bundled = dir.join("tailscale.exe");
-        #[cfg(not(windows))]
-        let bundled = dir.join("tailscale");
-        if bundled.is_file() && bundled.metadata().map(|m| m.len() > 64).unwrap_or(false) {
-            return bundled;
-        }
+        return resolve_binaries(dir).0;
     }
     PathBuf::from("tailscale")
 }
 
 pub fn daemon_program() -> Option<PathBuf> {
-    let dir = kernel_dir()?;
-    #[cfg(windows)]
-    let bundled = dir.join("tailscaled.exe");
-    #[cfg(not(windows))]
-    let bundled = dir.join("tailscaled");
-    if bundled.is_file() && bundled.metadata().map(|m| m.len() > 64).unwrap_or(false) {
-        Some(bundled)
-    } else {
-        None
+    if let Some((_, daemon)) = RESOLVED_BINS.get() {
+        return daemon.clone();
     }
+    let dir = kernel_dir()?;
+    resolve_binaries(dir).1
 }
 
 /// 所有同步系统命令必须经此构造，杜绝 Windows GUI 下弹出黑色控制台窗口。
@@ -112,7 +137,11 @@ pub async fn run_cli_timeout(args: &[&str], timeout: Duration) -> Result<String,
         } else if !stdout.is_empty() {
             stdout
         } else {
-            format!("tailscale {} 执行失败（退出码 {:?}）", args.join(" "), out.status.code())
+            format!(
+                "tailscale {} 执行失败（退出码 {:?}）",
+                args.join(" "),
+                out.status.code()
+            )
         });
     }
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
@@ -120,31 +149,6 @@ pub async fn run_cli_timeout(args: &[&str], timeout: Duration) -> Result<String,
 
 pub async fn run_cli_async(args: &[&str]) -> Result<String, String> {
     run_cli_timeout(args, DEFAULT_CLI_TIMEOUT).await
-}
-
-/// 同步 CLI 仅用于后台线程或极短回退调用。
-pub fn run_cli_sync(args: &[&str]) -> Result<String, String> {
-    let program = cli_program();
-    let mut cmd = hidden_std_command(&program);
-    cmd.args(args);
-    let out = cmd.output().map_err(|e| {
-        format!(
-            "无法执行 {}：{e}。请在顶栏点击「启动」注册组网服务。",
-            program.display()
-        )
-    })?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        return Err(if !err.is_empty() {
-            err
-        } else if !stdout.is_empty() {
-            stdout
-        } else {
-            format!("tailscale {} 失败", args.join(" "))
-        });
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
 pub async fn probe() -> Result<String, String> {

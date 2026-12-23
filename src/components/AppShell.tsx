@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -36,6 +36,7 @@ export const NAV_GROUPS: Array<{
     title: "核心组网",
     items: [
       { id: "overview", label: "总览仪表盘" },
+      { id: "direct", label: "直连攻坚" },
       { id: "topology", label: "拓扑雷达" },
       { id: "devices", label: "网络设备" },
       { id: "exit", label: "出口节点" },
@@ -47,7 +48,7 @@ export const NAV_GROUPS: Array<{
     items: [
       { id: "files", label: "文件快传" },
       { id: "drive", label: "共享网盘" },
-      { id: "serve", label: "服务暴露" },
+      { id: "serve", label: "组网服务分享" },
       { id: "tools", label: "网络体检医生" },
     ],
   },
@@ -79,6 +80,7 @@ function findPageLabel(page: PageId): string {
 function SidebarNavList({
   page,
   collapsed,
+  derpCount = 0,
   waitingFilesCount = 0,
   healthAlertsCount = 0,
   onPage,
@@ -86,6 +88,7 @@ function SidebarNavList({
 }: {
   page: PageId;
   collapsed: boolean;
+  derpCount?: number;
   waitingFilesCount?: number;
   healthAlertsCount?: number;
   onPage: (p: PageId) => void;
@@ -103,11 +106,15 @@ function SidebarNavList({
           {group.items.map((item) => {
             const active = page === item.id;
             const badgeNum =
-              item.id === "files" && waitingFilesCount > 0
-                ? waitingFilesCount
-                : item.id === "tools" && healthAlertsCount > 0
-                  ? healthAlertsCount
-                  : 0;
+              item.id === "direct" && derpCount > 0
+                ? derpCount
+                : item.id === "files" && waitingFilesCount > 0
+                  ? waitingFilesCount
+                  : item.id === "tools" && healthAlertsCount > 0
+                    ? healthAlertsCount
+                    : 0;
+            const badgeTone =
+              item.id === "direct" || item.id === "tools" ? "warning" : "info";
             const btn = (
               <SurfaceAction
                 key={item.id}
@@ -134,8 +141,8 @@ function SidebarNavList({
                 </span>
                 {!collapsed && badgeNum > 0 ? (
                   <Badge
-                    variant={item.id === "tools" ? "warning" : "info"}
-                    className="px-1.5 py-0 text-[10px]"
+                    variant={badgeTone}
+                    className="min-h-4.5 shrink-0 px-1.5 py-0 text-[10px] leading-normal tabular-nums"
                   >
                     {badgeNum}
                   </Badge>
@@ -171,6 +178,10 @@ export function AppShell({
   pending,
   rxBps = 0,
   txBps = 0,
+  connected = false,
+  directCount,
+  derpCount = 0,
+  peerOnlineCount,
   waitingFilesCount = 0,
   healthAlertsCount = 0,
   footer,
@@ -183,13 +194,41 @@ export function AppShell({
   pending?: boolean;
   rxBps?: number;
   txBps?: number;
+  connected?: boolean;
+  directCount?: number;
+  derpCount?: number;
+  peerOnlineCount?: number;
   waitingFilesCount?: number;
   healthAlertsCount?: number;
   footer?: ReactNode;
   children: ReactNode;
 }) {
-  const [collapsed, setCollapsed] = useState(false);
+  const [userCollapsed, setUserCollapsed] = useState<boolean | null>(null);
+  const [isNarrowDesktop, setIsNarrowDesktop] = useState(() =>
+    typeof window !== "undefined"
+      ? window.matchMedia("(min-width: 768px) and (max-width: 1023px)").matches
+      : false,
+  );
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 768px) and (max-width: 1023px)");
+    const onChange = (e: MediaQueryListEvent) => {
+      setIsNarrowDesktop(e.matches);
+      setUserCollapsed(null);
+    };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  // 三级自适应布局：<768px 顶部栏+抽屉 | 768–1023px 自动收起图标轨 | ≥1024px 完整可折叠导航栏
+  const collapsed = userCollapsed ?? isNarrowDesktop;
+  const directRatePct =
+    typeof directCount === "number" &&
+    typeof peerOnlineCount === "number" &&
+    peerOnlineCount > 0
+      ? Math.min(100, Math.round((directCount / peerOnlineCount) * 100))
+      : null;
 
   const handleNav = (next: PageId) => {
     setMobileOpen(false);
@@ -221,6 +260,16 @@ export function AppShell({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          {derpCount > 0 ? (
+            <Button
+              size="xs"
+              variant="outline"
+              className="border-warning/40 bg-warning-subtle text-warning"
+              onClick={() => handleNav("direct")}
+            >
+              中继 {derpCount}
+            </Button>
+          ) : null}
           {onOpenCommand ? (
             <Button
               size="icon-sm"
@@ -238,19 +287,20 @@ export function AppShell({
       {/* 窄屏侧滑抽屉导航 */}
       <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
         <SheetContent side="left" className="flex flex-col p-3">
-          <SheetHeader className="px-2 pt-1 pb-2">
-            <SheetTitle className="flex items-center gap-2">
-              <span className="flex size-6 items-center justify-center rounded-md bg-primary text-xs font-bold text-primary-foreground">
+          <SheetHeader className="px-2 pt-1 pr-9 pb-2">
+            <SheetTitle className="flex min-w-0 items-center gap-2 leading-snug">
+              <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary text-xs font-bold text-primary-foreground">
                 T
               </span>
-              TailCN 中文组网控制台
+              <span className="truncate">TailCN 中文组网控制台</span>
             </SheetTitle>
-            <SheetDescription>快速切换核心组网与云端管理模块</SheetDescription>
+            <SheetDescription>快速切换核心组网、直连攻坚与云端管理模块</SheetDescription>
           </SheetHeader>
           <ScrollArea className="min-h-0 flex-1 pr-1">
             <SidebarNavList
               page={page}
               collapsed={false}
+              derpCount={derpCount}
               waitingFilesCount={waitingFilesCount}
               healthAlertsCount={healthAlertsCount}
               onPage={handleNav}
@@ -263,7 +313,7 @@ export function AppShell({
         </SheetContent>
       </Sheet>
 
-      {/* 桌面端可折叠侧边栏 (≥768px) */}
+      {/* 桌面端自适应侧边栏 (768–1023px 紧凑图标轨 / ≥1024px 完整导航栏) */}
       <aside
         className={cn(
           "hidden h-dvh shrink-0 flex-col border-r border-border bg-sidebar py-3 text-sidebar-foreground transition-[width] duration-150 md:flex",
@@ -295,7 +345,12 @@ export function AppShell({
             ) : null}
           </div>
 
-          <div className="flex shrink-0 items-center gap-0.5">
+          <div
+            className={cn(
+              "flex shrink-0 items-center gap-0.5",
+              collapsed && "flex-col gap-1",
+            )}
+          >
             <ThemeToggle />
             <Hint
               side="right"
@@ -305,7 +360,7 @@ export function AppShell({
                 size="icon-sm"
                 variant="ghost"
                 aria-label={collapsed ? "展开侧边导航栏" : "收起侧边导航栏"}
-                onClick={() => setCollapsed((v) => !v)}
+                onClick={() => setUserCollapsed((v) => !(v ?? isNarrowDesktop))}
               >
                 {collapsed ? (
                   <PanelLeftOpen className="size-3.5" />
@@ -341,7 +396,7 @@ export function AppShell({
                   <Search className="size-3.5 shrink-0" />
                   <span className="truncate">搜索页面 / 设备…</span>
                 </span>
-                <Kbd>Ctrl K</Kbd>
+                <Kbd className="shrink-0">Ctrl K</Kbd>
               </SurfaceAction>
             )}
           </div>
@@ -351,6 +406,7 @@ export function AppShell({
           <SidebarNavList
             page={page}
             collapsed={collapsed}
+            derpCount={derpCount}
             waitingFilesCount={waitingFilesCount}
             healthAlertsCount={healthAlertsCount}
             onPage={handleNav}
@@ -366,24 +422,63 @@ export function AppShell({
         >
           {!collapsed ? (
             <>
-              <div className="flex items-center justify-between rounded-md bg-muted/60 px-2 py-1 text-[11px] tabular-nums">
-                <span className="inline-flex items-center gap-1 text-success">
-                  <ArrowDown className="size-3" />
-                  {formatRateBps(rxBps)}
+              <div className="flex min-w-0 items-center justify-between gap-2 px-0.5 text-[11px] leading-snug">
+                <span className="inline-flex min-w-0 items-center gap-1.5 text-foreground/90">
+                  <span className="relative inline-flex size-2 shrink-0" aria-hidden>
+                    {connected ? (
+                      <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-55" />
+                    ) : null}
+                    <span
+                      className={cn(
+                        "relative inline-flex size-2 rounded-full",
+                        connected ? "bg-success" : "bg-muted-foreground/45",
+                      )}
+                    />
+                  </span>
+                  <span className="truncate font-medium">
+                    {connected ? "组网在线" : "未连接"}
+                  </span>
                 </span>
-                <span className="inline-flex items-center gap-1 text-info">
-                  <ArrowUp className="size-3" />
-                  {formatRateBps(txBps)}
+                {directRatePct !== null ? (
+                  <Badge
+                    variant={directRatePct >= 70 ? "success" : "warning"}
+                    className="min-h-4.5 shrink-0 px-1.5 py-0 text-[10px] leading-normal tabular-nums"
+                  >
+                    直连 {directRatePct}%
+                  </Badge>
+                ) : null}
+              </div>
+              <div className="flex min-w-0 items-center justify-between gap-1.5 rounded-md bg-muted/60 px-2 py-1 text-[11px] leading-normal tabular-nums">
+                <span className="inline-flex min-w-0 items-center gap-1 text-success">
+                  <ArrowDown className="size-3 shrink-0" />
+                  <span className="truncate">{formatRateBps(rxBps)}</span>
+                </span>
+                <span className="inline-flex min-w-0 items-center gap-1 text-info">
+                  <ArrowUp className="size-3 shrink-0" />
+                  <span className="truncate">{formatRateBps(txBps)}</span>
                 </span>
               </div>
               {footer}
               <p className="text-[11px] leading-snug text-muted-foreground">
-                关窗后驻留系统托盘运行
+                关窗后驻留系统托盘零负载运行
               </p>
             </>
           ) : (
-            <Hint side="right" content={`↓ ${formatRateBps(rxBps)} / ↑ ${formatRateBps(txBps)}`}>
-              <div className="mx-auto size-2.5 rounded-full bg-success" />
+            <Hint
+              side="right"
+              content={`${connected ? "组网在线" : "未连接"}${directRatePct !== null ? ` · 直连率 ${directRatePct}%` : ""} · ↓ ${formatRateBps(rxBps)} / ↑ ${formatRateBps(txBps)}`}
+            >
+              <div className="relative mx-auto flex size-2.5 items-center justify-center">
+                {connected ? (
+                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-55" />
+                ) : null}
+                <span
+                  className={cn(
+                    "relative inline-flex size-2 rounded-full",
+                    connected ? "bg-success" : "bg-muted-foreground/45",
+                  )}
+                />
+              </div>
             </Hint>
           )}
         </div>
@@ -392,7 +487,7 @@ export function AppShell({
       {/* 独立滚动的主工作区（带 min-h-0 min-w-0 杜绝任何 Flex 挤压重叠） */}
       <main
         className={cn(
-          "min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-4 py-4 sm:px-6 sm:py-5 lg:px-8",
+          "min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-3.5 py-3.5 sm:px-5 sm:py-4 lg:px-7",
           pending && "opacity-85 transition-opacity",
         )}
         aria-busy={pending || undefined}

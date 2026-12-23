@@ -113,7 +113,7 @@ export function OpenApiExplorer({ creds }: { creds: CloudCreds }) {
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 @lg/page:grid-cols-[290px_1fr]">
+      <div className="grid gap-4 @2xl/page:grid-cols-[270px_1fr]">
         <Card>
           <CardHeader>
             <div className="flex items-center justify-between gap-2">

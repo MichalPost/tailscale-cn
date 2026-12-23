@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Plus, RefreshCw, Save, Trash2 } from "lucide-react";
+import { Plus, RefreshCw, Save, Sparkles, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { SegmentedControl } from "@/components/console/SegmentedControl";
 import { SettingRow } from "@/components/console/SettingRow";
@@ -15,6 +15,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { Hint } from "@/components/ui/tooltip";
 import {
   cloudApi,
   type CloudCreds,
@@ -26,11 +27,20 @@ import {
   SplitDnsDomainSchema,
   validateField,
 } from "@/lib/validators";
+import { CloudSecuritySettingsCard } from "@/pages/cloud/CloudSecuritySettingsCard";
+import {
+  CHINA_NS_PRESETS,
+  SPLIT_DNS_PRESETS,
+  mergeNameservers,
+  mergeSplitDns,
+} from "@/pages/cloud/dnsPresets";
 
 function parseSplitDnsJson(raw: string): Record<string, string[]> {
   const parsed = JSON.parse(raw || "{}") as unknown;
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error('分流 DNS 必须是 JSON 对象，例如 {"corp.local": ["10.0.0.53"]}');
+    throw new Error(
+      '分流 DNS (Split DNS) 必须是 JSON 对象，例如 {"corp.local": ["10.0.0.53"]}',
+    );
   }
   const out: Record<string, string[]> = {};
   for (const [domain, servers] of Object.entries(parsed)) {
@@ -166,13 +176,13 @@ export function CloudDnsAndSettings({ creds }: { creds: CloudCreds }) {
 
   return (
     <div className="space-y-4">
-      <Card>
+      <Card elevated>
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <CardTitle>全局 DNS 与可视化分流解析 (Split DNS)</CardTitle>
+            <div className="min-w-0">
+              <CardTitle>组网 DNS (MagicDNS) 与分流 DNS (Split DNS)</CardTitle>
               <CardDescription>
-                统一管理 MagicDNS、上游递归 DNS 服务器、搜索域与按域名后缀定向的内网分流 DNS。
+                统一管理组网 DNS (MagicDNS)、国内高速公共递归 DNS、搜索域与按域名后缀定向的分流 DNS (Split DNS)。
               </CardDescription>
             </div>
             <Button
@@ -189,7 +199,7 @@ export function CloudDnsAndSettings({ creds }: { creds: CloudCreds }) {
 
         <CardContent className="space-y-3.5">
           <SettingRow
-            label="全局启用 MagicDNS"
+            label="全局启用组网 DNS (MagicDNS)"
             description="为组网内所有设备自动注册主机名域名解析（100.100.100.100）。"
             checked={Boolean(dns?.magicDns)}
             disabled={!dns || savingKey !== null}
@@ -197,7 +207,9 @@ export function CloudDnsAndSettings({ creds }: { creds: CloudCreds }) {
               setSavingKey("magic");
               try {
                 setDns(await cloudApi.setMagicDns(creds, v));
-                toast.success(v ? "已开启全局 MagicDNS" : "已关闭全局 MagicDNS");
+                toast.success(
+                  v ? "已开启全局组网 DNS (MagicDNS)" : "已关闭全局组网 DNS (MagicDNS)",
+                );
               } catch (e) {
                 toast.error(e instanceof Error ? e.message : String(e));
               } finally {
@@ -206,13 +218,13 @@ export function CloudDnsAndSettings({ creds }: { creds: CloudCreds }) {
             }}
           />
 
-          <div className="grid gap-3 @md/page:grid-cols-2">
+          <div className="grid gap-3 @2xl/page:grid-cols-2">
             <div className="space-y-1.5">
               <Label className="text-xs">全局上游 DNS 服务器（逗号分隔）</Label>
               <div className="flex gap-1.5">
                 <Input
-                  className="font-mono text-xs"
-                  placeholder="223.5.5.5, 1.1.1.1"
+                  className="min-w-0 flex-1 font-mono text-xs"
+                  placeholder="223.5.5.5, 119.29.29.29"
                   value={nsDraft}
                   onChange={(e) => setNsDraft(e.target.value)}
                 />
@@ -238,13 +250,33 @@ export function CloudDnsAndSettings({ creds }: { creds: CloudCreds }) {
                   保存
                 </Button>
               </div>
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                  <Sparkles className="size-3 text-primary" />
+                  国内高速预设：
+                </span>
+                {CHINA_NS_PRESETS.map((p) => (
+                  <Hint key={p.id} content={p.desc}>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={() => {
+                        setNsDraft((cur) => mergeNameservers(cur, p.nameservers));
+                        toast.message(`已无损合并「${p.label}」，点击保存同步至云端`);
+                      }}
+                    >
+                      + {p.label}
+                    </Button>
+                  </Hint>
+                ))}
+              </div>
             </div>
 
             <div className="space-y-1.5">
               <Label className="text-xs">DNS 搜索域 Search Paths（逗号分隔）</Label>
               <div className="flex gap-1.5">
                 <Input
-                  className="font-mono text-xs"
+                  className="min-w-0 flex-1 font-mono text-xs"
                   placeholder="corp.internal, svc.local"
                   value={searchDraft}
                   onChange={(e) => setSearchDraft(e.target.value)}
@@ -278,7 +310,7 @@ export function CloudDnsAndSettings({ creds }: { creds: CloudCreds }) {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <Label className="text-xs font-semibold">
-                  分流 DNS 映射表 (Split DNS)
+                  分流 DNS (Split DNS) 映射表
                 </Label>
                 <Badge variant={splitLoaded ? "success" : "warning"}>
                   {splitLoaded ? "已同步云端配置" : "防误覆盖锁定中"}
@@ -295,9 +327,38 @@ export function CloudDnsAndSettings({ creds }: { creds: CloudCreds }) {
               />
             </div>
 
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-muted-foreground">
+                常用内网分流模板：
+              </span>
+              {SPLIT_DNS_PRESETS.map((p) => (
+                <Hint key={p.id} content={p.desc}>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={!splitLoaded}
+                    onClick={() => {
+                      try {
+                        const cur = parseSplitDnsJson(splitRaw);
+                        const { next } = mergeSplitDns(cur, p.entries);
+                        setSplitRaw(JSON.stringify(next, null, 2));
+                        toast.message(
+                          `已合并「${p.label}」分流规则，点击右下角保存到云端生效`,
+                        );
+                      } catch (e) {
+                        toast.error(e instanceof Error ? e.message : String(e));
+                      }
+                    }}
+                  >
+                    + {p.label}
+                  </Button>
+                </Hint>
+              ))}
+            </div>
+
             {splitMode === "visual" && splitEntries !== null ? (
               <div className="space-y-2.5">
-                <div className="grid gap-2 @md/page:grid-cols-[1fr_1fr_auto]">
+                <div className="grid gap-2 @2xl/page:grid-cols-[1fr_1fr_auto]">
                   <Input
                     className="font-mono text-xs"
                     disabled={!splitLoaded}
@@ -325,7 +386,7 @@ export function CloudDnsAndSettings({ creds }: { creds: CloudCreds }) {
 
                 {splitEntries.length === 0 ? (
                   <p className="rounded-md border border-dashed border-border bg-muted/20 px-3 py-4 text-center text-xs text-muted-foreground">
-                    当前暂无分流 DNS 规则。添加规则后点击右下角「保存到云端」生效。
+                    当前暂无分流 DNS (Split DNS) 规则。添加规则后点击右下角「保存分流 DNS 到云端」生效。
                   </p>
                 ) : (
                   <div className="space-y-1.5">
@@ -334,8 +395,8 @@ export function CloudDnsAndSettings({ creds }: { creds: CloudCreds }) {
                         key={dom}
                         className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/25 px-3 py-2 text-xs"
                       >
-                        <div className="flex flex-wrap items-center gap-2 font-mono">
-                          <span className="font-semibold text-foreground">
+                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 font-mono">
+                          <span className="font-semibold text-foreground break-all">
                             *.{dom}
                           </span>
                           <span className="text-muted-foreground">→</span>
@@ -379,7 +440,7 @@ export function CloudDnsAndSettings({ creds }: { creds: CloudCreds }) {
                     const validated = parseSplitDnsJson(splitRaw);
                     const res = await cloudApi.putSplitDns(creds, validated);
                     setSplitRaw(JSON.stringify(JSON.parse(res), null, 2));
-                    toast.success("已安全更新云端分流 DNS 配置");
+                    toast.success("已安全更新云端分流 DNS (Split DNS) 配置");
                   } catch (e) {
                     toast.error(e instanceof Error ? e.message : String(e));
                   } finally {
@@ -395,90 +456,13 @@ export function CloudDnsAndSettings({ creds }: { creds: CloudCreds }) {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>组网安全与准入全局设置</CardTitle>
-          <CardDescription>
-            控制新设备/新成员人工审批、HTTPS 证书签发能力、网络流日志审计及默认密钥轮换周期。
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-2.5">
-          <SettingRow
-            label="新设备入网需管理员审批 (Device Approval)"
-            checked={Boolean(settings?.devicesApprovalOn)}
-            disabled={!settings || savingKey !== null}
-            onChange={(v: boolean) =>
-              void patchSetting("dev-app", { devicesApprovalOn: v })
-            }
-          />
-          <SettingRow
-            label="新成员加入需管理员审批 (User Approval)"
-            checked={Boolean(settings?.usersApprovalOn)}
-            disabled={!settings || savingKey !== null}
-            onChange={(v: boolean) =>
-              void patchSetting("usr-app", { usersApprovalOn: v })
-            }
-          />
-          <SettingRow
-            label="启用组网 HTTPS 证书签发（Serve / Funnel 前置条件）"
-            checked={Boolean(settings?.httpsEnabled)}
-            disabled={!settings || savingKey !== null}
-            onChange={(v: boolean) =>
-              void patchSetting("https", { httpsEnabled: v })
-            }
-          />
-          <SettingRow
-            label="开启网络流审计日志 (Network Flow Logging)"
-            checked={Boolean(settings?.networkFlowLoggingOn)}
-            disabled={!settings || savingKey !== null}
-            onChange={(v: boolean) =>
-              void patchSetting("flow", { networkFlowLoggingOn: v })
-            }
-          />
-          <SettingRow
-            label="采集终端设备姿态标识 (Device Posture Identity)"
-            checked={Boolean(settings?.postureIdentityCollectionOn)}
-            disabled={!settings || savingKey !== null}
-            onChange={(v: boolean) =>
-              void patchSetting("posture", { postureIdentityCollectionOn: v })
-            }
-          />
-
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-card px-3.5 py-2.5">
-            <div className="space-y-0.5">
-              <p className="text-xs font-medium text-foreground">
-                设备节点密钥默认有效期（天，1–180）
-              </p>
-              <p className="text-xs text-muted-foreground">
-                到期后终端需重新完成身份认证，除非单台设备开启了「密钥永不过期」。
-              </p>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <Input
-                className="h-7 w-24 font-mono text-xs tabular-nums"
-                value={keyDays}
-                placeholder="180"
-                onChange={(e) => setKeyDays(e.target.value)}
-              />
-              <Button
-                size="xs"
-                loading={savingKey === "days"}
-                disabled={!settings || !keyDays.trim()}
-                onClick={() => {
-                  const n = Number(keyDays.trim());
-                  if (!Number.isInteger(n) || n < 1 || n > 180) {
-                    toast.error("密钥有效期须为 1 至 180 之间的整数天");
-                    return;
-                  }
-                  void patchSetting("days", { devicesKeyDurationDays: n });
-                }}
-              >
-                应用周期
-              </Button>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
+      <CloudSecuritySettingsCard
+        settings={settings}
+        keyDays={keyDays}
+        savingKey={savingKey}
+        onKeyDaysChange={setKeyDays}
+        onPatchSetting={patchSetting}
+      />
     </div>
   );
 }

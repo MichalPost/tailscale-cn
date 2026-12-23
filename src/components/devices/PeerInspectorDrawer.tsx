@@ -15,6 +15,7 @@ import { toast } from "sonner";
 import { ConsoleOutput } from "@/components/console/ConsoleOutput";
 import { PathBadge } from "@/components/console/PathBadge";
 import { PingSparkbar } from "@/components/devices/PingSparkbar";
+import { PeerDirectUpgradeRow } from "@/components/direct/PeerDirectUpgradeRow";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { InlineCode } from "@/components/ui/code";
@@ -47,6 +48,7 @@ export function PeerInspectorDrawer({
   onOpenChange,
   onUseExit,
   onNavigate,
+  onRefresh,
 }: {
   peer: PeerView | null;
   open: boolean;
@@ -55,6 +57,7 @@ export function PeerInspectorDrawer({
   onOpenChange: (next: boolean) => void;
   onUseExit?: (target: string) => void;
   onNavigate?: (page: PageId) => void;
+  onRefresh?: () => void;
 }) {
   const [samples, setSamples] = useState<PingResultView[]>([]);
   const [probing, setProbing] = useState(false);
@@ -117,9 +120,9 @@ export function PeerInspectorDrawer({
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="right" className="w-full max-w-md p-0">
-        <SheetHeader className="border-b border-border px-4 py-3.5">
-          <div className="flex flex-wrap items-center gap-2 pr-6">
-            <SheetTitle className="text-base">
+        <SheetHeader className="border-b border-border px-4 py-3.5 pr-10">
+          <div className="flex flex-wrap items-center gap-2">
+            <SheetTitle className="text-base break-all">
               {peer.hostname || peer.dnsName || "节点详情"}
             </SheetTitle>
             <Badge variant={peer.online ? "success" : "neutral"}>
@@ -128,7 +131,7 @@ export function PeerInspectorDrawer({
             <PathBadge kind={peer.pathKind} />
           </div>
           <SheetDescription className="font-mono text-xs break-all">
-            {peer.dnsName || ip4 || "未分配 MagicDNS"}
+            {peer.dnsName || ip4 || "未分配组网 DNS"}
           </SheetDescription>
         </SheetHeader>
 
@@ -199,19 +202,19 @@ export function PeerInspectorDrawer({
                       disabled={peer.exitNode}
                       onClick={() => onUseExit(ip4)}
                     >
-                      {peer.exitNode ? "当前已是出口" : "切换为本机出口网关"}
+                      {peer.exitNode ? "当前已是出口" : "切换为本机出口节点"}
                     </Button>
                   ) : null}
                 </div>
               </div>
             ) : null}
 
-            {/* 连续打洞探测与身份核验 */}
+            {/* 主动 Disco 打洞切直连 + 连续延迟测速 */}
             {!isSelf ? (
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold text-foreground">
-                    NAT 打洞与延迟测速
+                    NAT 打洞切换直连与延迟测速
                   </span>
                   <div className="flex items-center gap-1.5">
                     <Button
@@ -235,6 +238,20 @@ export function PeerInspectorDrawer({
                     </Button>
                   </div>
                 </div>
+
+                <PeerDirectUpgradeRow
+                  peer={peer}
+                  onUpgraded={onRefresh}
+                  onNavigateDirect={
+                    onNavigate
+                      ? () => {
+                          onOpenChange(false);
+                          onNavigate("direct");
+                        }
+                      : undefined
+                  }
+                />
+
                 <PingSparkbar samples={samples} />
                 {whoisOut ? (
                   <ConsoleOutput
@@ -285,7 +302,7 @@ export function PeerInspectorDrawer({
                   <div className="flex items-center justify-between gap-2">
                     <span>组网 IPv6</span>
                     <span className="flex min-w-0 items-center gap-1.5">
-                      <InlineCode className="max-w-48 truncate">{ip6}</InlineCode>
+                      <InlineCode className="max-w-44 truncate">{ip6}</InlineCode>
                       <Button
                         size="icon-xs"
                         variant="ghost"
@@ -302,9 +319,9 @@ export function PeerInspectorDrawer({
 
                 {peer.dnsName ? (
                   <div className="flex items-center justify-between gap-2">
-                    <span>MagicDNS</span>
+                    <span>组网 DNS</span>
                     <span className="flex min-w-0 items-center gap-1.5">
-                      <InlineCode className="max-w-48 truncate">
+                      <InlineCode className="max-w-44 truncate">
                         {peer.dnsName}
                       </InlineCode>
                       <Button
@@ -327,7 +344,7 @@ export function PeerInspectorDrawer({
 
                 <div className="flex justify-between gap-2 pt-1">
                   <span>直连物理端点</span>
-                  <span className="font-mono text-foreground">
+                  <span className="font-mono text-foreground break-all">
                     {peer.curAddr || "未建立 UDP 直连"}
                   </span>
                 </div>
@@ -363,7 +380,7 @@ export function PeerInspectorDrawer({
 
                 <div className="flex justify-between gap-2">
                   <span>实时速率 / 累计</span>
-                  <span className="tabular-nums text-foreground">
+                  <span className="text-foreground tabular-nums">
                     {rate
                       ? `↓ ${formatRateBps(rate.rxBps)} ↑ ${formatRateBps(rate.txBps)} · `
                       : ""}
@@ -387,7 +404,7 @@ export function PeerInspectorDrawer({
             peer.tags.length > 0 ? (
               <div className="space-y-2 rounded-lg border border-border bg-card p-3">
                 <div className="font-semibold text-foreground">
-                  承载子网路由与 ACL 标签
+                  承载子网路由与设备标签
                 </div>
                 {peer.primaryRoutes && peer.primaryRoutes.length > 0 ? (
                   <div className="flex flex-wrap gap-1.5">

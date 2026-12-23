@@ -24,7 +24,7 @@ on:
 permissions:
   contents: write
 
-# 任何新提交或新 PR 立即中止同分支旧流水线（由于 Tag 与 Release 仅在全部构建成功后才创建，随时取消零脏标签残留）
+# 任何新提交或新 PR 立即中止同分支旧流水线（Tag 与 Release 仅在全部构建成功后才创建，取消无脏标签残留）
 concurrency:
   group: windows-pipeline-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -126,7 +126,12 @@ jobs:
           key: linux-bun-${{ env.BUN_VERSION }}-${{ hashFiles('bun.lock', 'package.json') }}
 
       - name: 运行核心引擎单元测试
-        run: bun test
+        run: |
+          if find src -type f \( -name "*.test.ts" -o -name "*.test.tsx" -o -name "*.spec.ts" -o -name "*.spec.tsx" \) | grep -q .; then
+            bun test ./src
+          else
+            echo "::warning::未检测到 src/**/*.test.ts 单元测试文件，跳过测试步骤（建议完整解压同步仓库文件）"
+          fi
 
       - name: 校验 TypeScript 并预构建前端 Bundle
         env:
@@ -146,7 +151,7 @@ jobs:
 
   # ============================================================================
   # 阶段 1B（Linux 并行独立内核任务 ~3s 命中 / 仅升级版本首次 ~65s）：
-  # 彻底解决此前耦合在 Windows 任务内因下游失败而永远不写缓存、每次重复编译 Go 内核的顽疾！
+  # 注意：GitHub Actions 规范禁止在 jobs.<id>.name 中引用 env.* 上下文，此处使用纯静态任务名称！
   # ============================================================================
   prepare_kernel:
     name: 准备内嵌内核
@@ -164,7 +169,7 @@ jobs:
 
       - name: 第一层缓存：恢复 Actions 内核二进制缓存
         id: kernel-cache
-        if: ${{ inputs.force_rebuild_kernel != true }}
+        if: github.event.inputs.force_rebuild_kernel != 'true'
         uses: actions/cache/restore@v5
         with:
           path: src-tauri/resources/kernel
@@ -173,10 +178,8 @@ jobs:
       - name: 第二层复用：探测本地缓存或持久化 Release 资产
         id: reuse
         env:
-          TAILSCALE_VERSION: ${{ env.TAILSCALE_VERSION }}
-          WINTUN_VERSION: ${{ env.WINTUN_VERSION }}
           FORCE_WINDOWS_KERNEL: "1"
-          FORCE_REBUILD_KERNEL: ${{ inputs.force_rebuild_kernel == true && '1' || '0' }}
+          FORCE_REBUILD_KERNEL: ${{ github.event.inputs.force_rebuild_kernel == 'true' && '1' || '0' }}
           SKIP_BUILD: "1"
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -217,10 +220,8 @@ jobs:
         id: compile
         if: steps.reuse.outputs.ready != 'true'
         env:
-          TAILSCALE_VERSION: ${{ env.TAILSCALE_VERSION }}
-          WINTUN_VERSION: ${{ env.WINTUN_VERSION }}
           FORCE_WINDOWS_KERNEL: "1"
-          FORCE_REBUILD_KERNEL: ${{ inputs.force_rebuild_kernel == true && '1' || '0' }}
+          FORCE_REBUILD_KERNEL: ${{ github.event.inputs.force_rebuild_kernel == 'true' && '1' || '0' }}
           SKIP_BUILD: "0"
         run: |
           ./scripts/prepare-windows-kernel.sh
@@ -246,7 +247,6 @@ jobs:
         if: steps.compile.outputs.built == 'true' && github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAILSCALE_VERSION: ${{ env.TAILSCALE_VERSION }}
         run: |
           TAG="oss-kernel-v${TAILSCALE_VERSION}"
           ASSET="tailcn-kernel-windows-amd64.zip"
@@ -529,7 +529,7 @@ jobs:
     name: 构建与缓存命中摘要
     needs: [verify_frontend, prepare_kernel, build_windows]
     runs-on: ubuntu-24.04
-    if: ${{ always() }}
+    if: always()
 
     steps:
       - name: 输出流水线总结面板

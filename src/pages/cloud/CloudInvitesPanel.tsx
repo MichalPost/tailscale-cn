@@ -72,7 +72,7 @@ export function CloudInvitesPanel({ creds }: { creds: CloudCreds }) {
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 @md/page:grid-cols-2">
+      <div className="grid gap-4 @2xl/page:grid-cols-2">
         <Card>
           <CardHeader>
             <div className="flex items-center gap-2">

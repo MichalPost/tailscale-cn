@@ -161,7 +161,7 @@ export function CloudUsersAndKeys({ creds }: { creds: CloudCreds }) {
             </div>
           ) : null}
 
-          <div className="grid gap-3 @md/page:grid-cols-3">
+          <div className="grid gap-3 @2xl/page:grid-cols-3">
             <div className="space-y-1.5">
               <Label className="text-xs">用途备注</Label>
               <Input
@@ -197,7 +197,7 @@ export function CloudUsersAndKeys({ creds }: { creds: CloudCreds }) {
             </div>
           </div>
 
-          <div className="grid gap-2 @md/page:grid-cols-3">
+          <div className="grid gap-2 @2xl/page:grid-cols-3">
             <SettingRow
               label="可重复使用 (Reusable)"
               description="允许多台设备共用此密钥注册"

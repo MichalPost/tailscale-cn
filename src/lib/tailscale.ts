@@ -1,7 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { PageId } from "@/lib/pages";
 import type {
+  BatchDirectUpgradeReportView,
   BoolPrefFlag,
   BuildMetadataView,
+  DirectUpgradeResultView,
   DoctorReportView,
   DriveMountsOverview,
   DriveShareView,
@@ -11,6 +14,7 @@ import type {
   KernelInfo,
   LocalPortInfo,
   LockGuide,
+  NetcheckReportView,
   PathStatView,
   PingResultView,
   ProfileView,
@@ -39,6 +43,13 @@ export const tsApi = {
   probe: () => invokeTs<string>("ts_probe"),
   status: () => invokeTs<StatusView>("ts_status"),
   derpMap: () => invokeTs<Record<string, string>>("ts_derp_map"),
+  netcheckStructured: () =>
+    invokeTs<NetcheckReportView>("ts_netcheck_structured"),
+  upgradePeerDirect: (target: string) =>
+    invokeTs<DirectUpgradeResultView>("ts_upgrade_peer_direct", { target }),
+  batchUpgradeDirect: () =>
+    invokeTs<BatchDirectUpgradeReportView>("ts_batch_upgrade_direct"),
+  rebindAndPunch: () => invokeTs<string>("ts_rebind_and_punch"),
   setRunning: (want: boolean) => invokeTs<string>("ts_set_running", { want }),
   setPref: (flag: BoolPrefFlag | string, value: boolean) =>
     invokeTs<string>("ts_set_pref", { flag, value }),
@@ -155,6 +166,10 @@ export const tsApi = {
   setShortcutEnabled: (enabled: boolean) =>
     invokeTs<boolean>("ts_set_shortcut_enabled", { enabled }),
   isShortcutEnabled: () => invokeTs<boolean>("ts_is_shortcut_enabled"),
+  trayNavigate: (page?: PageId | null) =>
+    invokeTs<void>("ts_tray_navigate", { page: page || null }),
+  trayHide: () => invokeTs<void>("ts_tray_hide"),
+  trayQuit: () => invokeTs<void>("ts_tray_quit"),
 };
 
 export const ts = tsApi;

@@ -1,7 +1,9 @@
 //! 零命令注入风险的一键节点直连与本地目录唤起器（RDP 远程桌面、Windows Terminal SSH、SMB 文件共享、Explorer 目录）。
 
+#[cfg(not(windows))]
 use crate::tailscale::cli::hidden_std_command;
 use std::path::Path;
+#[cfg(windows)]
 use std::process::Command;
 
 fn validate_network_host(raw: &str) -> Result<String, String> {

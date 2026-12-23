@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, memo, Suspense } from "react";
 import type { PageId } from "@/components/AppShell";
 import type { DeviceDrillFilter } from "@/components/ConclusionStrip";
 import { PageFallback } from "@/components/PageFallback";
@@ -12,6 +12,7 @@ import type { TelemetrySnapshot } from "@/lib/telemetry";
 
 export const PAGE_LOADERS = {
   overview: () => import("@/pages/OverviewPage"),
+  direct: () => import("@/pages/DirectPage"),
   topology: () => import("@/pages/TopologyPage"),
   devices: () => import("@/pages/DevicesPage"),
   exit: () => import("@/pages/ExitPage"),
@@ -31,6 +32,9 @@ export const PAGE_IDS = Object.keys(PAGE_LOADERS) as PageId[];
 
 const OverviewPage = lazy(() =>
   PAGE_LOADERS.overview().then((m) => ({ default: m.OverviewPage })),
+);
+const DirectPage = lazy(() =>
+  PAGE_LOADERS.direct().then((m) => ({ default: m.DirectPage })),
 );
 const TopologyPage = lazy(() =>
   PAGE_LOADERS.topology().then((m) => ({ default: m.TopologyPage })),
@@ -118,7 +122,7 @@ export interface PageRouterProps {
   onServeReset: (funnel: boolean) => Promise<unknown>;
 }
 
-export function PageRouter({
+export const PageRouter = memo(function PageRouter({
   page,
   status,
   kernel,
@@ -173,11 +177,26 @@ export function PageRouter({
         />
       ) : null}
 
+      {page === "direct" ? (
+        <DirectPage
+          status={status}
+          busy={actionBusy}
+          derpNames={derpNames}
+          onInspectPeer={onInspectPeer}
+          onRefresh={onRefresh}
+          onStringPref={onStringPref}
+          onNavigate={onNavigate}
+        />
+      ) : null}
+
       {page === "topology" ? (
         <TopologyPage
           status={status}
           derpNames={derpNames}
+          peerRates={telemetry.peerRates}
           onInspectPeer={onInspectPeer}
+          onRefresh={onRefresh}
+          onNavigate={onNavigate}
         />
       ) : null}
 
@@ -194,6 +213,7 @@ export function PageRouter({
           onNavigate={onNavigate}
           onConnect={onConnect}
           onLogin={() => onLogin()}
+          onRefresh={onRefresh}
         />
       ) : null}
 
@@ -266,6 +286,7 @@ export function PageRouter({
 
       {page === "profiles" ? (
         <ProfilesPage
+          status={status}
           busy={actionBusy}
           onAfterSwitch={onRefresh}
           onGoLogin={() => onNavigate("account")}
@@ -291,4 +312,4 @@ export function PageRouter({
       ) : null}
     </Suspense>
   );
-}
+});

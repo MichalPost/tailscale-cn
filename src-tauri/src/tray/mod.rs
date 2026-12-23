@@ -1,33 +1,58 @@
-//! 系统托盘菜单构建、窗口焦点感知唤醒与全量节点状态指纹差异化刷新（≤395 行）。
+//! 现代无边框系统托盘控制中心浮窗定位引擎、防抖切换、托盘悬停摘要与 Linux AppIndicator 回退支持。
 
+#[cfg(any(target_os = "linux", test))]
 pub mod actions;
-pub use actions::handle_menu_event;
 
 use crate::tailscale::{self, StatusView};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
-use tauri::{
-    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
-    AppHandle, Emitter, Manager,
-};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition};
+
+const FLYOUT_LOGICAL_W: f64 = 372.0;
+const FLYOUT_LOGICAL_H: f64 = 556.0;
+const BLUR_TOGGLE_DEBOUNCE_MS: u64 = 190;
 
 static LAST_TRAY_HASH: AtomicU64 = AtomicU64::new(0);
+static LAST_TRAY_BLUR_MS: AtomicU64 = AtomicU64::new(0);
+
+fn now_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub fn mark_tray_blur() {
+    LAST_TRAY_BLUR_MS.store(now_epoch_ms(), Ordering::Relaxed);
+}
+
+pub fn hide_tray_flyout(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("tray") {
+        let _ = win.emit("tray-visibility", false);
+        let _ = win.hide();
+    }
+}
 
 pub fn show_main(app: &AppHandle) {
+    hide_tray_flyout(app);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        let _ = window.emit("window-visibility", true);
     }
 }
 
 pub fn toggle_main(app: &AppHandle) {
+    hide_tray_flyout(app);
     if let Some(window) = app.get_webview_window("main") {
         let visible = window.is_visible().unwrap_or(false);
         let minimized = window.is_minimized().unwrap_or(false);
         let focused = window.is_focused().unwrap_or(false);
         if visible && !minimized && focused {
+            let _ = window.emit("window-visibility", false);
             let _ = window.hide();
         } else {
             show_main(app);
@@ -37,7 +62,87 @@ pub fn toggle_main(app: &AppHandle) {
 
 pub fn navigate(app: &AppHandle, page: &str) {
     show_main(app);
-    let _ = app.emit("tray-navigate", page);
+    if !page.trim().is_empty() {
+        let _ = app.emit("tray-navigate", page);
+    }
+}
+
+/// 根据托盘点击物理坐标、任务栏停靠边缘（底/顶/左/右）与多显示器 DPI 缩放精准定位并切换现代托盘浮窗。
+pub fn toggle_tray_flyout(app: &AppHandle, click_x: f64, click_y: f64) {
+    let Some(win) = app.get_webview_window("tray") else {
+        show_main(app);
+        return;
+    };
+
+    if win.is_visible().unwrap_or(false) {
+        hide_tray_flyout(app);
+        return;
+    }
+
+    let since_blur = now_epoch_ms().saturating_sub(LAST_TRAY_BLUR_MS.load(Ordering::Relaxed));
+    if since_blur < BLUR_TOGGLE_DEBOUNCE_MS {
+        return;
+    }
+
+    let px = click_x.round() as i32;
+    let py = click_y.round() as i32;
+
+    let monitor = win
+        .available_monitors()
+        .ok()
+        .and_then(|list| {
+            list.into_iter().find(|m| {
+                let pos = m.position();
+                let sz = m.size();
+                px >= pos.x
+                    && px < pos.x + (sz.width as i32)
+                    && py >= pos.y
+                    && py < pos.y + (sz.height as i32)
+            })
+        })
+        .or_else(|| win.current_monitor().ok().flatten())
+        .or_else(|| win.primary_monitor().ok().flatten());
+
+    let _ = win.set_size(LogicalSize::new(FLYOUT_LOGICAL_W, FLYOUT_LOGICAL_H));
+
+    let (target_x, target_y) = if let Some(m) = monitor {
+        let scale = m.scale_factor().max(1.0);
+        let actual = win.outer_size().ok();
+        let win_w = actual
+            .map(|s| s.width as i32)
+            .unwrap_or_else(|| (FLYOUT_LOGICAL_W * scale).round() as i32);
+        let win_h = actual
+            .map(|s| s.height as i32)
+            .unwrap_or_else(|| (FLYOUT_LOGICAL_H * scale).round() as i32);
+
+        let work = m.work_area();
+        let wa_left = work.position.x;
+        let wa_top = work.position.y;
+        let wa_right = work.position.x + (work.size.width as i32);
+        let wa_bottom = work.position.y + (work.size.height as i32);
+        let margin = (10.0 * scale).round() as i32;
+
+        let min_x = wa_left + margin;
+        let max_x = (wa_right - win_w - margin).max(min_x);
+        let x = (px - win_w / 2).clamp(min_x, max_x);
+
+        let min_y = wa_top + margin;
+        let max_y = (wa_bottom - win_h - margin).max(min_y);
+        let is_top_bar = py < wa_top + (work.size.height as i32) / 3;
+        let y = if is_top_bar {
+            (py + margin).clamp(min_y, max_y)
+        } else {
+            max_y
+        };
+        (x, y)
+    } else {
+        ((px - 186).max(12), (py - 566).max(12))
+    };
+
+    let _ = win.set_position(PhysicalPosition::new(target_x, target_y));
+    let _ = win.show();
+    let _ = win.set_focus();
+    let _ = win.emit("tray-visibility", true);
 }
 
 fn fingerprint_status(status: Option<&StatusView>) -> u64 {
@@ -49,32 +154,17 @@ fn fingerprint_status(status: Option<&StatusView>) -> u64 {
             s.backend_state.hash(&mut h);
             s.self_host.hash(&mut h);
             s.self_ips.hash(&mut h);
-            s.auth_url.is_empty().hash(&mut h);
-            s.health.len().hash(&mut h);
-            s.prefs.corp_dns.hash(&mut h);
-            s.prefs.route_all.hash(&mut h);
-            s.prefs.run_ssh.hash(&mut h);
-            s.prefs.shields_up.hash(&mut h);
-            s.prefs.webclient.hash(&mut h);
-            s.prefs.unattended.hash(&mut h);
-            s.prefs.exit_node_allow_lan_access.hash(&mut h);
-            s.prefs.advertise_exit_node.hash(&mut h);
-            s.prefs.exit_node_id.hash(&mut h);
-            s.prefs.exit_node_ip.hash(&mut h);
-            for p in &s.peers {
-                p.id.hash(&mut h);
-                p.hostname.hash(&mut h);
-                p.online.hash(&mut h);
-                p.exit_node.hash(&mut h);
-                p.exit_node_option.hash(&mut h);
-            }
+            s.path_summary.online.hash(&mut h);
+            s.path_summary.direct.hash(&mut h);
+            s.path_summary.derp.hash(&mut h);
+            s.path_summary.peer_relay.hash(&mut h);
         }
     }
     let val = h.finish();
     if val == 0 { 1 } else { val }
 }
 
-fn readable_backend_state(state: &str) -> &'static str {
+pub fn readable_backend_state(state: &str) -> &'static str {
     match state {
         "Running" => "运行中",
         "NeedsLogin" | "NeedsMachineAuth" => "等待登录授权",
@@ -83,303 +173,46 @@ fn readable_backend_state(state: &str) -> &'static str {
     }
 }
 
-pub fn build_tray_menu_from_status(
-    app: &AppHandle,
-    status_view: Option<&StatusView>,
-) -> tauri::Result<Menu<tauri::Wry>> {
-    let (state_label, host_label, running, prefs, peers) = match status_view {
-        Some(s) => {
-            let running = s.backend_state == "Running";
-            let state = readable_backend_state(&s.backend_state);
-            let ip = s.self_ips.first().cloned().unwrap_or_else(|| "—".into());
-            let host = if s.self_host.is_empty() {
-                format!("本机 ({ip})")
-            } else {
-                format!("本机：{} ({ip})", s.self_host)
-            };
-            (
-                format!("TailCN · {state}"),
-                host,
-                running,
-                Some(s.prefs.clone()),
-                s.peers.clone(),
-            )
-        }
-        None => (
-            "TailCN · 服务未运行".into(),
-            "组网服务未就绪".into(),
-            false,
-            None,
-            Vec::new(),
-        ),
-    };
-
-    let status = MenuItem::with_id(app, "status", state_label, false, None::<&str>)?;
-    let device = MenuItem::with_id(app, "device_info", host_label, false, None::<&str>)?;
-    let sep1 = PredefinedMenuItem::separator(app)?;
-    let show = MenuItem::with_id(app, "show", "打开主控制台", true, None::<&str>)?;
-    let topology = MenuItem::with_id(app, "nav_topology", "组网拓扑雷达…", true, None::<&str>)?;
-    let need_login = status_view
-        .map(|s| s.backend_state == "NeedsLogin" || s.prefs.logged_out || !s.auth_url.is_empty())
-        .unwrap_or(false);
-    let login_item = MenuItem::with_id(app, "browser_login", "浏览器登录…", true, None::<&str>)?;
-    let toggle = MenuItem::with_id(
-        app,
-        "toggle",
-        if running { "断开组网" } else { "连接组网" },
-        status_view.is_some() && !need_login,
-        None::<&str>,
-    )?;
-    let service_up = status_view.is_some();
-    let start_svc = MenuItem::with_id(app, "kernel_start", "启动组网服务", !service_up, None::<&str>)?;
-    let stop_svc = MenuItem::with_id(
-        app,
-        "kernel_stop",
-        "停止组网服务",
-        service_up && cfg!(windows),
-        None::<&str>,
-    )?;
-    let sep2 = PredefinedMenuItem::separator(app)?;
-
-    let mut device_items: Vec<Box<dyn tauri::menu::IsMenuItem<tauri::Wry>>> = Vec::new();
-    device_items.push(Box::new(MenuItem::with_id(
-        app,
-        "nav_devices",
-        "打开网络设备列表…",
-        true,
-        None::<&str>,
-    )?));
-    device_items.push(Box::new(PredefinedMenuItem::separator(app)?));
-    let mut online: Vec<_> = peers.iter().filter(|p| p.online).collect();
-    online.sort_by(|a, b| a.hostname.to_ascii_lowercase().cmp(&b.hostname.to_ascii_lowercase()));
-    if online.is_empty() {
-        device_items.push(Box::new(MenuItem::with_id(
-            app,
-            "dev_none",
-            "暂无在线设备",
-            false,
-            None::<&str>,
-        )?));
-    } else {
-        for (i, p) in online.iter().take(12).enumerate() {
-            let label = if p.hostname.is_empty() {
-                p.dns_name.clone()
-            } else {
-                p.hostname.clone()
-            };
-            let ip = p.ips.first().cloned().unwrap_or_default();
-            let text = if ip.is_empty() {
-                label
-            } else {
-                format!("{label}  ({ip})")
-            };
-            device_items.push(Box::new(MenuItem::with_id(
-                app,
-                format!("dev_ping:{i}:{ip}"),
-                text,
-                !ip.is_empty(),
-                None::<&str>,
-            )?));
-        }
-    }
-    let device_refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
-        device_items.iter().map(|b| b.as_ref()).collect();
-    let devices_menu = Submenu::with_id_and_items(app, "menu_devices", "网络设备", true, &device_refs)?;
-
-    let mut exit_items: Vec<Box<dyn tauri::menu::IsMenuItem<tauri::Wry>>> = Vec::new();
-    exit_items.push(Box::new(MenuItem::with_id(
-        app,
-        "exit_clear",
-        "不使用出口节点（本机直出）",
-        true,
-        None::<&str>,
-    )?));
-    exit_items.push(Box::new(MenuItem::with_id(
-        app,
-        "exit_auto",
-        "自动选择出口节点",
-        true,
-        None::<&str>,
-    )?));
-    exit_items.push(Box::new(PredefinedMenuItem::separator(app)?));
-
-    let mut exit_peers: Vec<_> = peers.iter().filter(|p| p.exit_node_option).collect();
-    exit_peers.sort_by(|a, b| a.hostname.to_ascii_lowercase().cmp(&b.hostname.to_ascii_lowercase()));
-    if exit_peers.is_empty() {
-        exit_items.push(Box::new(MenuItem::with_id(
-            app,
-            "exit_none",
-            "暂无可用出口节点",
-            false,
-            None::<&str>,
-        )?));
-    } else {
-        for (i, p) in exit_peers.iter().take(15).enumerate() {
-            let ip = p.ips.first().cloned().unwrap_or_default();
-            let mark = if p.exit_node { "✓ " } else { "" };
-            let text = format!("{mark}{}", if p.hostname.is_empty() { &ip } else { &p.hostname });
-            exit_items.push(Box::new(MenuItem::with_id(
-                app,
-                format!("exit_set:{i}:{ip}"),
-                text,
-                p.online && !ip.is_empty(),
-                None::<&str>,
-            )?));
-        }
-    }
-    exit_items.push(Box::new(PredefinedMenuItem::separator(app)?));
-    let lan = prefs.as_ref().map(|p| p.exit_node_allow_lan_access).unwrap_or(false);
-    exit_items.push(Box::new(CheckMenuItem::with_id(
-        app,
-        "exit_lan",
-        "允许访问本机局域网",
-        true,
-        lan,
-        None::<&str>,
-    )?));
-    let adv = prefs.as_ref().map(|p| p.advertise_exit_node).unwrap_or(false);
-    exit_items.push(Box::new(CheckMenuItem::with_id(
-        app,
-        "exit_advertise",
-        "将本机设为出口节点",
-        true,
-        adv,
-        None::<&str>,
-    )?));
-    exit_items.push(Box::new(MenuItem::with_id(
-        app,
-        "nav_exit",
-        "打开出口节点设置…",
-        true,
-        None::<&str>,
-    )?));
-    let exit_refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
-        exit_items.iter().map(|b| b.as_ref()).collect();
-    let exit_menu = Submenu::with_id_and_items(app, "menu_exit", "出口节点", true, &exit_refs)?;
-
-    let mut pref_items: Vec<Box<dyn tauri::menu::IsMenuItem<tauri::Wry>>> = Vec::new();
-    let p = prefs.as_ref();
-    pref_items.push(Box::new(CheckMenuItem::with_id(
-        app,
-        "pref_dns",
-        "使用组网 DNS (MagicDNS)",
-        true,
-        p.map(|x| x.corp_dns).unwrap_or(false),
-        None::<&str>,
-    )?));
-    pref_items.push(Box::new(CheckMenuItem::with_id(
-        app,
-        "pref_routes",
-        "接受子网路由",
-        true,
-        p.map(|x| x.route_all).unwrap_or(false),
-        None::<&str>,
-    )?));
-    #[cfg(not(windows))]
-    pref_items.push(Box::new(CheckMenuItem::with_id(
-        app,
-        "pref_ssh",
-        "Tailscale SSH 服务端",
-        true,
-        p.map(|x| x.run_ssh).unwrap_or(false),
-        None::<&str>,
-    )?));
-    pref_items.push(Box::new(CheckMenuItem::with_id(
-        app,
-        "pref_shields",
-        "阻止传入连接 (Shields Up)",
-        true,
-        p.map(|x| x.shields_up).unwrap_or(false),
-        None::<&str>,
-    )?));
-    pref_items.push(Box::new(CheckMenuItem::with_id(
-        app,
-        "pref_webclient",
-        "本机网页管理 (5252)",
-        true,
-        p.map(|x| x.webclient).unwrap_or(false),
-        None::<&str>,
-    )?));
-    pref_items.push(Box::new(CheckMenuItem::with_id(
-        app,
-        "pref_unattended",
-        "无人值守运行",
-        true,
-        p.map(|x| x.unattended).unwrap_or(false),
-        None::<&str>,
-    )?));
-    pref_items.push(Box::new(PredefinedMenuItem::separator(app)?));
-    pref_items.push(Box::new(MenuItem::with_id(
-        app,
-        "nav_prefs",
-        "更多偏好设置…",
-        true,
-        None::<&str>,
-    )?));
-    let pref_refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
-        pref_items.iter().map(|b| b.as_ref()).collect();
-    let prefs_menu = Submenu::with_id_and_items(app, "menu_prefs", "偏好设置", true, &pref_refs)?;
-
-    let files = MenuItem::with_id(app, "nav_files", "文件快传 (Taildrop)", true, None::<&str>)?;
-    let drive = MenuItem::with_id(app, "nav_drive", "共享网盘 (Taildrive)", true, None::<&str>)?;
-    let serve = MenuItem::with_id(app, "nav_serve", "服务暴露 (Serve/Funnel)", true, None::<&str>)?;
-    let tools = MenuItem::with_id(app, "nav_tools", "网络体检医生 & Lock", true, None::<&str>)?;
-    let profiles = MenuItem::with_id(app, "nav_profiles", "多账号切换", true, None::<&str>)?;
-    let sep3 = PredefinedMenuItem::separator(app)?;
-    let cloud = MenuItem::with_id(app, "nav_cloud", "云端管理工作台", true, None::<&str>)?;
-    let about = MenuItem::with_id(app, "nav_about", "关于 TailCN", true, None::<&str>)?;
-    let admin = MenuItem::with_id(app, "admin", "打开网页管理后台…", true, None::<&str>)?;
-    let sep4 = PredefinedMenuItem::separator(app)?;
-    let quit = MenuItem::with_id(app, "quit", "退出 TailCN", true, None::<&str>)?;
-
-    let mut top: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
-        vec![&status, &device, &sep1, &show, &topology];
-    if need_login {
-        top.push(&login_item);
-    }
-    top.push(&toggle);
-    top.push(&start_svc);
-    top.push(&stop_svc);
-    top.push(&sep2);
-    top.push(&devices_menu);
-    top.push(&exit_menu);
-    top.push(&prefs_menu);
-    top.push(&files);
-    top.push(&drive);
-    top.push(&serve);
-    top.push(&tools);
-    top.push(&profiles);
-    top.push(&sep3);
-    top.push(&cloud);
-    top.push(&about);
-    top.push(&admin);
-    top.push(&sep4);
-    top.push(&quit);
-    Menu::with_items(app, &top)
-}
-
 pub async fn refresh_tray_async(app: &AppHandle, force: bool) {
-    let status_opt = tailscale::get_status().await.ok();
-    let hash = fingerprint_status(status_opt.as_ref());
+    let status_arc = tailscale::get_status_arc().await.ok();
+    let status_ref = status_arc.as_deref();
+    let hash = fingerprint_status(status_ref);
     let prev = LAST_TRAY_HASH.load(Ordering::Relaxed);
     if !force && prev == hash {
         return;
     }
     LAST_TRAY_HASH.store(hash, Ordering::Relaxed);
 
-    if let Ok(menu) = build_tray_menu_from_status(app, status_opt.as_ref()) {
-        if let Some(tray) = app.tray_by_id("main-tray") {
-            let _ = tray.set_menu(Some(menu));
-            let tip = match &status_opt {
-                Some(s) => format!(
-                    "TailCN · {} · {} ({} 在线)",
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        let tip = match status_ref {
+            Some(s) => {
+                let ip = s.self_ips.first().map(String::as_str).unwrap_or("未分配 IP");
+                let host = if s.self_host.is_empty() {
+                    "本机"
+                } else {
+                    &s.self_host
+                };
+                format!(
+                    "TailCN · {}\n{} ({})\n在线 {} 台 · 直连 {} · 中继 {}",
                     readable_backend_state(&s.backend_state),
-                    if s.self_host.is_empty() { "本机" } else { &s.self_host },
-                    s.path_summary.online
-                ),
-                None => "TailCN · 服务未运行".into(),
-            };
-            let _ = tray.set_tooltip(Some(tip));
+                    host,
+                    ip,
+                    s.path_summary.online,
+                    s.path_summary.direct,
+                    s.path_summary.derp + s.path_summary.peer_relay
+                )
+            }
+            None => "TailCN · 组网服务未运行（点击打开控制中心一键唤醒）".into(),
+        };
+        let _ = tray.set_tooltip(Some(tip));
+
+        #[cfg(target_os = "linux")]
+        if let Ok(menu) = actions::build_linux_fallback_menu(app, status_ref) {
+            let _ = tray.set_menu(Some(menu));
         }
+    }
+
+    if let Some(tray_win) = app.get_webview_window("tray") {
+        let _ = tray_win.emit("tray-refresh", ());
     }
 }

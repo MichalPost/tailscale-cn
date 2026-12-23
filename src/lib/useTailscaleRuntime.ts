@@ -1,3 +1,4 @@
+import { syncDynamicTrayIcon } from "@/lib/trayIconBadge";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { toast } from "sonner";
@@ -9,7 +10,7 @@ import {
   backendStateLabel,
   isTauriRuntime,
   keyExpiryLabel,
-  statusSignature,
+  structuralStatusSignature,
   tsApi,
   type KernelInfo,
   type StatusView,
@@ -43,6 +44,8 @@ const EMPTY_TELEMETRY: TelemetrySnapshot = {
   samples: [],
 };
 
+const KERNEL_POLL_INTERVAL_MS = 60_000;
+
 export function useTailscaleRuntime(goPage: (next: PageId) => void) {
   const [status, setStatus] = useState<StatusView | null>(null);
   const [kernel, setKernel] = useState<KernelInfo | null>(null);
@@ -61,6 +64,8 @@ export function useTailscaleRuntime(goPage: (next: PageId) => void) {
   const lastBackend = useRef<string | null>(null);
   const lastStatusSig = useRef<string>("null");
   const lastKernelSig = useRef<string>("null");
+  const lastKernelCheckAt = useRef<number>(0);
+  const windowVisible = useRef<boolean>(true);
   const expiryNotified = useRef(false);
   const refreshSeq = useRef(0);
   const inFlightRefresh = useRef<Promise<void> | null>(null);
@@ -78,7 +83,7 @@ export function useTailscaleRuntime(goPage: (next: PageId) => void) {
   const dismissError = useCallback(() => setError(null), []);
 
   const refresh = useCallback(
-    async (opts?: { silent?: boolean }) => {
+    async (opts?: { silent?: boolean; forceKernel?: boolean }) => {
       const silent = opts?.silent ?? false;
       if (silent && inFlightRefresh.current) {
         return inFlightRefresh.current;
@@ -89,16 +94,33 @@ export function useTailscaleRuntime(goPage: (next: PageId) => void) {
       }
 
       const seq = ++refreshSeq.current;
+      const now = Date.now();
+      const shouldPollKernel =
+        !silent ||
+        opts?.forceKernel === true ||
+        lastKernelSig.current === "null" ||
+        now - lastKernelCheckAt.current >= KERNEL_POLL_INTERVAL_MS;
+
       const job = (async () => {
         try {
           const [info, next, waiting] = await Promise.all([
-            tsApi.kernelInfo().catch(() => null),
+            shouldPollKernel
+              ? tsApi
+                  .kernelInfo()
+                  .then((k) => {
+                    lastKernelCheckAt.current = Date.now();
+                    return k;
+                  })
+                  .catch(() => null)
+              : Promise.resolve<KernelInfo | null>(null),
             tsApi.status().catch(() => null),
             tsApi.waitingFiles().catch(() => []),
           ]);
           if (seq !== refreshSeq.current) return;
 
-          setWaitingFilesCount(waiting.length);
+          setWaitingFilesCount((prev) =>
+            prev === waiting.length ? prev : waiting.length,
+          );
 
           if (info) {
             const kSig = kernelSignature(info);
@@ -123,6 +145,7 @@ export function useTailscaleRuntime(goPage: (next: PageId) => void) {
           }
 
           setTelemetry(telemetryBuffer.current.ingest(next));
+          void syncDynamicTrayIcon(next);
 
           if (!derpFetched.current && next.backendState === "Running") {
             derpFetched.current = true;
@@ -155,7 +178,7 @@ export function useTailscaleRuntime(goPage: (next: PageId) => void) {
             void notify("本机密钥提醒", exp);
           }
 
-          const sig = statusSignature(next);
+          const sig = structuralStatusSignature(next);
           if (sig !== lastStatusSig.current) {
             lastStatusSig.current = sig;
             setStatus(next);
@@ -163,6 +186,7 @@ export function useTailscaleRuntime(goPage: (next: PageId) => void) {
           if (!silent) setError(null);
         } catch (e) {
           if (seq !== refreshSeq.current) return;
+          void syncDynamicTrayIcon(null);
           if (!silent) {
             const msg = e instanceof Error ? e.message : String(e);
             reportError(msg, { title: "无法读取组网状态", action: "刷新状态" });
@@ -184,28 +208,40 @@ export function useTailscaleRuntime(goPage: (next: PageId) => void) {
     [reportError],
   );
 
-  // 可见性感知自适应轮询：前台运行中每 4 秒采样实时吞吐速率，最小化或后台时零 CPU 暂停轮询
+  // 可见性 + 托盘驻留双感知自适应轮询：关窗驻留托盘时 IPC 轮询降至 0 次/分钟！
   useEffect(() => {
     let disposed = false;
     let timer: number | null = null;
 
+    const isActivelyVisible = () =>
+      !disposed && !document.hidden && windowVisible.current;
+
     const schedule = () => {
-      if (timer !== null) window.clearInterval(timer);
-      if (disposed || document.hidden) return;
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+      if (!isActivelyVisible()) return;
       timer = window.setInterval(() => {
-        if (!document.hidden) void refresh({ silent: true });
+        if (isActivelyVisible()) void refresh({ silent: true });
       }, 4000);
     };
 
     const onVisChange = () => {
-      if (!document.hidden && !disposed) {
+      if (isActivelyVisible()) {
         void refresh({ silent: true });
       }
       schedule();
     };
 
+    let unlistenWinVis: (() => void) | null = null;
+
     void (async () => {
       if (isTauriRuntime()) {
+        unlistenWinVis = await listen<boolean>("window-visibility", (ev) => {
+          windowVisible.current = ev.payload;
+          onVisChange();
+        });
         const wantShortcut = await getStoredShortcutEnabled();
         if (!wantShortcut) {
           await tsApi.setShortcutEnabled(false).catch(() => {});
@@ -213,7 +249,7 @@ export function useTailscaleRuntime(goPage: (next: PageId) => void) {
       }
       await tsApi.wakeKernel().catch(() => null);
       if (!disposed) {
-        await refresh({ silent: !isTauriRuntime() });
+        await refresh({ silent: !isTauriRuntime(), forceKernel: true });
         schedule();
       }
     })();
@@ -223,6 +259,7 @@ export function useTailscaleRuntime(goPage: (next: PageId) => void) {
       disposed = true;
       loginRunId.current += 1;
       if (timer !== null) window.clearInterval(timer);
+      if (unlistenWinVis) unlistenWinVis();
       document.removeEventListener("visibilitychange", onVisChange);
     };
   }, [refresh]);
@@ -234,6 +271,7 @@ export function useTailscaleRuntime(goPage: (next: PageId) => void) {
 
     void (async () => {
       const u1 = await listen<string>("tray-navigate", (ev) => {
+        windowVisible.current = true;
         if (PAGE_IDS.includes(ev.payload as PageId)) {
           goPage(ev.payload as PageId);
         }
@@ -245,7 +283,9 @@ export function useTailscaleRuntime(goPage: (next: PageId) => void) {
       unsubs.push(u1);
 
       const u2 = await listen("tray-refresh", () => {
-        void refresh({ silent: true });
+        if (windowVisible.current) {
+          void refresh({ silent: true, forceKernel: true });
+        }
       });
       if (disposed) {
         u2();
@@ -266,7 +306,7 @@ export function useTailscaleRuntime(goPage: (next: PageId) => void) {
     async <T,>(
       key: string,
       fn: () => Promise<T>,
-      opts?: { ok?: string; label?: string; rethrow?: boolean },
+      opts?: { ok?: string; label?: string; rethrow?: boolean; forceKernel?: boolean },
     ): Promise<T | undefined> => {
       setPendingAction(key);
       setError(null);
@@ -277,7 +317,7 @@ export function useTailscaleRuntime(goPage: (next: PageId) => void) {
         } else if (typeof out === "string" && out.trim()) {
           toast.message(redactDiagnosticText(out.trim()).slice(0, 260));
         }
-        await refresh({ silent: true });
+        await refresh({ silent: true, forceKernel: opts?.forceKernel });
         return out;
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
@@ -312,7 +352,7 @@ export function useTailscaleRuntime(goPage: (next: PageId) => void) {
           const s = await tsApi.status().catch(() => null);
           if (!s || runId !== loginRunId.current) continue;
           lastBackend.current = s.backendState;
-          lastStatusSig.current = statusSignature(s);
+          lastStatusSig.current = structuralStatusSignature(s);
           setStatus(s);
           if (s.backendState === "Running" && !s.prefs.loggedOut) {
             toast.success("登录验证完成，本机已加入组网");

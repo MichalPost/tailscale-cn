@@ -24,7 +24,7 @@ export function SettingRow({
   return (
     <div
       className={cn(
-        "flex min-h-14 items-center justify-between gap-4 rounded-md border border-border bg-card px-3.5 py-2.5 transition-colors hover:bg-muted/30",
+        "flex min-h-14 items-start justify-between gap-4 rounded-md border border-border bg-card px-3.5 py-2.5 transition-colors hover:bg-muted/30 sm:items-center",
         disabled && "opacity-65",
         className,
       )}

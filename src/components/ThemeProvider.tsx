@@ -83,9 +83,35 @@ function ColorThemeBridge({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  // 主窗口与现代托盘浮窗之间通过 storage 事件秒级同步主题色、紧凑度与圆角
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === COLOR_THEME_STORAGE_KEY && isValidColorTheme(e.newValue)) {
+        setColorThemeState(e.newValue);
+      } else if (
+        e.key === UI_DENSITY_STORAGE_KEY &&
+        isValidUiDensity(e.newValue)
+      ) {
+        setDensityState(e.newValue);
+      } else if (
+        e.key === UI_RADIUS_STORAGE_KEY &&
+        isValidUiRadius(e.newValue)
+      ) {
+        setRadiusState(e.newValue);
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
   const setColorTheme = useCallback((next: ColorThemeId) => {
     setColorThemeState(next);
     document.documentElement.dataset.colorTheme = next;
+    try {
+      localStorage.setItem(COLOR_THEME_STORAGE_KEY, next);
+    } catch {
+      /* ignore */
+    }
     void setStoredColorTheme(next);
   }, []);
 

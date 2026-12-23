@@ -189,7 +189,7 @@ export function CredentialsCard({
               />
             </div>
           ) : (
-            <div className="grid gap-3 @md/page:grid-cols-2">
+            <div className="grid gap-3 @xl/page:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="oauth-id" className="text-xs">
                   OAuth Client ID

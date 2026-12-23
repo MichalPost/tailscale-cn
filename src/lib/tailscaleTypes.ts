@@ -396,12 +396,45 @@ export function formatBytes(n: number): string {
   return `${v < 10 && i > 0 ? v.toFixed(1) : Math.round(v)} ${u[i]}`;
 }
 
-export function statusSignature(s: StatusView | null): string {
+export * from "@/lib/directTypes";
+
+function prefsSignature(pr: PrefsView): string {
+  return [
+    pr.wantRunning ? 1 : 0,
+    pr.corpDns ? 1 : 0,
+    pr.routeAll ? 1 : 0,
+    pr.runSsh ? 1 : 0,
+    pr.shieldsUp ? 1 : 0,
+    pr.exitNodeId,
+    pr.exitNodeIp,
+    pr.exitNodeAllowLanAccess ? 1 : 0,
+    pr.advertiseRoutes.join(","),
+    pr.advertiseExitNode ? 1 : 0,
+    pr.advertiseConnector ? 1 : 0,
+    pr.relayServerPort,
+    pr.relayServerStaticEndpoints,
+    pr.webclient ? 1 : 0,
+    pr.loggedOut ? 1 : 0,
+    pr.hostname,
+    pr.controlUrl,
+    pr.unattended ? 1 : 0,
+    pr.nickname,
+    pr.snatSubnetRoutes ? 1 : 0,
+    pr.statefulFiltering ? 1 : 0,
+  ].join("|");
+}
+
+/**
+ * 结构化拓扑/配置指纹（剥离每 4 秒心跳跳动的 rxBytes/txBytes 并消除 JSON.stringify 分配）：
+ * 仅当节点在线状态、连接路径、端点、偏好设置或告警发生变化时才更新 React status 引用，
+ * 彻底消除非流量页面每 4 秒无效全树重渲染。
+ */
+export function structuralStatusSignature(s: StatusView | null): string {
   if (!s) return "null";
   const peerSig = s.peers
     .map(
       (p) =>
-        `${p.id}:${p.online ? 1 : 0}:${p.pathKind}:${p.curAddr}:${p.exitNode ? 1 : 0}:${p.rxBytes}:${p.txBytes}:${p.isPostQuantum ? 1 : 0}`,
+        `${p.id}:${p.online ? 1 : 0}:${p.pathKind}:${p.curAddr}:${p.relay}:${p.peerRelay}:${p.exitNode ? 1 : 0}:${p.exitNodeOption ? 1 : 0}:${p.isPostQuantum ? 1 : 0}:${p.expired ? 1 : 0}`,
     )
     .join("|");
   return [
@@ -412,10 +445,12 @@ export function statusSignature(s: StatusView | null): string {
     s.authUrl,
     s.source,
     (s.health || []).join(";"),
-    JSON.stringify(s.prefs),
+    prefsSignature(s.prefs),
     peerSig,
   ].join("::");
 }
+
+export const statusSignature = structuralStatusSignature;
 
 export function keyExpiryLabel(iso?: string, expired?: boolean, nowMs?: number): string | null {
   if (expired) return "密钥已过期";

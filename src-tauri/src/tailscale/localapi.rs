@@ -1,7 +1,7 @@
 //! Tailscale LocalAPI 直连通道：
 //! - Windows: `\\.\pipe\ProtectedPrefix\Administrators\Tailscale\tailscaled`
 //! - Unix (Linux/macOS): `/var/run/tailscale/tailscaled.sock`
-//! 采用严格 CRLF 边界校验的增量帧/Chunk 读取器，并支持 204/304/HEAD 零响应体即时返回。
+//! 采用 O(N) 尾帧快速检测的 Chunk 读取器，并在 `get_json` 直接使用 `serde_json::from_slice` 消除 UTF-8 String 二次拷贝。
 
 use serde_json::Value;
 use std::io::{Read, Write};
@@ -30,6 +30,12 @@ pub struct LocalHttpResponse {
     pub body: String,
 }
 
+#[derive(Debug)]
+struct LocalHttpBytesResponse {
+    status: u16,
+    body: Vec<u8>,
+}
+
 fn build_http_request(method: &str, path: &str, body: Option<&str>) -> Vec<u8> {
     let clean_path = if path.starts_with('/') {
         path.to_string()
@@ -45,10 +51,9 @@ fn build_http_request(method: &str, path: &str, body: Option<&str>) -> Vec<u8> {
     );
     if let Some(payload) = body.filter(|s| !s.is_empty()) {
         req.push_str(&format!(
-            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            "Content-Type: application/json\r\nContent-Length: {}\r\n\r\n",
             payload.len()
         ));
-        req.push_str("\r\n");
         let mut bytes = req.into_bytes();
         bytes.extend_from_slice(payload.as_bytes());
         bytes
@@ -56,6 +61,11 @@ fn build_http_request(method: &str, path: &str, body: Option<&str>) -> Vec<u8> {
         req.push_str("\r\n");
         req.into_bytes()
     }
+}
+
+/// 快速检查缓冲区是否已可能包含 chunked 结束符 `0\r\n\r\n`，避免每个 8KB 分片从头 O(N^2) 重扫描。
+fn may_have_chunked_terminator(data: &[u8]) -> bool {
+    data.ends_with(b"0\r\n\r\n") || data.windows(5).rev().take(64).any(|w| w == b"0\r\n\r\n")
 }
 
 fn try_decode_chunked_complete(mut data: &[u8]) -> Result<Option<Vec<u8>>, String> {
@@ -138,32 +148,37 @@ fn try_parse_headers(raw: &[u8]) -> Result<Option<ParsedHead>, String> {
     }))
 }
 
-fn read_http_stream<R: Read>(method: &str, reader: &mut R) -> Result<LocalHttpResponse, String> {
-    let mut buf = Vec::with_capacity(16 * 1024);
-    let mut scratch = [0u8; 8192];
+fn read_http_stream_bytes<R: Read>(
+    method: &str,
+    reader: &mut R,
+) -> Result<LocalHttpBytesResponse, String> {
+    let mut buf = Vec::with_capacity(32 * 1024);
+    let mut scratch = [0u8; 16384];
     let mut parsed_head: Option<ParsedHead> = None;
 
     loop {
         if let Some(ref head) = parsed_head {
             if is_bodyless_status(method, head.status) {
-                return Ok(LocalHttpResponse {
+                return Ok(LocalHttpBytesResponse {
                     status: head.status,
-                    body: String::new(),
+                    body: Vec::new(),
                 });
             }
             let body_slice = &buf[head.body_offset..];
             if head.is_chunked {
-                if let Some(decoded) = try_decode_chunked_complete(body_slice)? {
-                    return Ok(LocalHttpResponse {
-                        status: head.status,
-                        body: String::from_utf8_lossy(&decoded).to_string(),
-                    });
+                if may_have_chunked_terminator(body_slice) {
+                    if let Some(decoded) = try_decode_chunked_complete(body_slice)? {
+                        return Ok(LocalHttpBytesResponse {
+                            status: head.status,
+                            body: decoded,
+                        });
+                    }
                 }
             } else if let Some(expected) = head.content_len {
                 if body_slice.len() >= expected {
-                    return Ok(LocalHttpResponse {
+                    return Ok(LocalHttpBytesResponse {
                         status: head.status,
-                        body: String::from_utf8_lossy(&body_slice[..expected]).to_string(),
+                        body: body_slice[..expected].to_vec(),
                     });
                 }
             }
@@ -188,9 +203,9 @@ fn read_http_stream<R: Read>(method: &str, reader: &mut R) -> Result<LocalHttpRe
             .ok_or_else(|| "LocalAPI HTTP 响应头不完整".to_string())?,
     };
     if is_bodyless_status(method, head.status) {
-        return Ok(LocalHttpResponse {
+        return Ok(LocalHttpBytesResponse {
             status: head.status,
-            body: String::new(),
+            body: Vec::new(),
         });
     }
     let body_slice = &buf[head.body_offset..];
@@ -203,17 +218,17 @@ fn read_http_stream<R: Read>(method: &str, reader: &mut R) -> Result<LocalHttpRe
         body_slice.to_vec()
     };
 
-    Ok(LocalHttpResponse {
+    Ok(LocalHttpBytesResponse {
         status: head.status,
-        body: String::from_utf8_lossy(&decoded).to_string(),
+        body: decoded,
     })
 }
 
-fn exchange_blocking(
+fn exchange_blocking_bytes(
     method: &str,
     path: &str,
     body: Option<&str>,
-) -> Result<LocalHttpResponse, String> {
+) -> Result<LocalHttpBytesResponse, String> {
     let req_bytes = build_http_request(method, path, body);
 
     #[cfg(windows)]
@@ -243,7 +258,7 @@ fn exchange_blocking(
         let mut pipe = pipe_opt.ok_or(last_err)?;
         pipe.write_all(&req_bytes).map_err(|e| e.to_string())?;
         let _ = pipe.flush();
-        return read_http_stream(method, &mut pipe);
+        return read_http_stream_bytes(method, &mut pipe);
     }
 
     #[cfg(unix)]
@@ -258,7 +273,7 @@ fn exchange_blocking(
         let _ = stream.set_write_timeout(Some(Duration::from_millis(1500)));
         stream.write_all(&req_bytes).map_err(|e| e.to_string())?;
         let _ = stream.flush();
-        return read_http_stream(method, &mut stream);
+        return read_http_stream_bytes(method, &mut stream);
     }
 
     #[cfg(not(any(windows, unix)))]
@@ -267,19 +282,21 @@ fn exchange_blocking(
     }
 }
 
-pub async fn request(
+async fn request_bytes(
     method: &str,
     path: &str,
     body: Option<String>,
-) -> Result<LocalHttpResponse, String> {
+) -> Result<LocalHttpBytesResponse, String> {
     let m = method.to_string();
     let p = path.to_string();
-    let fut = tokio::task::spawn_blocking(move || exchange_blocking(&m, &p, body.as_deref()));
+    let fut =
+        tokio::task::spawn_blocking(move || exchange_blocking_bytes(&m, &p, body.as_deref()));
     match tokio::time::timeout(Duration::from_millis(1800), fut).await {
         Ok(Ok(Ok(resp))) => {
             LAST_FAST_OK.store(true, Ordering::Relaxed);
             if !(200..300).contains(&resp.status) {
-                return Err(format!("LocalAPI {}: {}", resp.status, resp.body.trim()));
+                let msg = String::from_utf8_lossy(&resp.body);
+                return Err(format!("LocalAPI {}: {}", resp.status, msg.trim()));
             }
             Ok(resp)
         }
@@ -298,9 +315,21 @@ pub async fn request(
     }
 }
 
+pub async fn request(
+    method: &str,
+    path: &str,
+    body: Option<String>,
+) -> Result<LocalHttpResponse, String> {
+    let resp = request_bytes(method, path, body).await?;
+    Ok(LocalHttpResponse {
+        status: resp.status,
+        body: String::from_utf8_lossy(&resp.body).into_owned(),
+    })
+}
+
 pub async fn get_json(path: &str) -> Result<Value, String> {
-    let resp = request("GET", path, None).await?;
-    serde_json::from_str(&resp.body).map_err(|e| format!("LocalAPI JSON 解析失败: {e}"))
+    let resp = request_bytes("GET", path, None).await?;
+    serde_json::from_slice(&resp.body).map_err(|e| format!("LocalAPI JSON 解析失败: {e}"))
 }
 
 #[cfg(test)]
@@ -312,17 +341,17 @@ mod tests {
     fn parses_chunked_stream_immediately_at_zero_terminator() {
         let raw = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n7\r\n{\"ok\":1\r\n1\r\n}\r\n0\r\n\r\nTRAILING_KEEPALIVE";
         let mut cur = Cursor::new(&raw[..]);
-        let resp = read_http_stream("GET", &mut cur).ok();
+        let resp = read_http_stream_bytes("GET", &mut cur).ok();
         assert_eq!(resp.as_ref().map(|r| r.status), Some(200));
-        assert_eq!(resp.as_ref().map(|r| r.body.as_str()), Some("{\"ok\":1}"));
+        assert_eq!(resp.as_ref().map(|r| r.body.as_slice()), Some(&b"{\"ok\":1}"[..]));
     }
 
     #[test]
     fn returns_immediately_for_204_no_content() {
         let raw = b"HTTP/1.1 204 No Content\r\nDate: Mon\r\n\r\n";
         let mut cur = Cursor::new(&raw[..]);
-        let resp = read_http_stream("DELETE", &mut cur).ok();
+        let resp = read_http_stream_bytes("DELETE", &mut cur).ok();
         assert_eq!(resp.as_ref().map(|r| r.status), Some(204));
-        assert_eq!(resp.as_ref().map(|r| r.body.as_str()), Some(""));
+        assert_eq!(resp.as_ref().map(|r| r.body.len()), Some(0));
     }
 }

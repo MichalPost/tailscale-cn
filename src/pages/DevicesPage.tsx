@@ -7,7 +7,16 @@ import {
   useTransition,
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Cloud, Laptop, LogIn, Network, Power, Search, X } from "lucide-react";
+import {
+  Cloud,
+  Laptop,
+  LogIn,
+  Network,
+  Power,
+  Search,
+  X,
+  Zap,
+} from "lucide-react";
 import type { DeviceDrillFilter } from "@/components/ConclusionStrip";
 import { EmptyState } from "@/components/console/ActionPrimitives";
 import { PageContainer, PageHeader } from "@/components/console/PageHeader";
@@ -47,6 +56,7 @@ export function DevicesPage({
   onNavigate,
   onConnect,
   onLogin,
+  onRefresh,
 }: {
   status: StatusView | null;
   busy: boolean;
@@ -59,6 +69,7 @@ export function DevicesPage({
   onNavigate?: (page: PageId) => void;
   onConnect?: () => void;
   onLogin?: () => void;
+  onRefresh?: () => void;
 }) {
   const [q, setQ] = useState("");
   const deferredQ = useDeferredValue(q);
@@ -206,9 +217,19 @@ export function DevicesPage({
     <PageContainer wide>
       <PageHeader
         title="网络设备"
-        description="检视全网节点连接路径、ML-KEM-768 后量子握手、一键 RDP / SSH / SMB 快捷直连与连续 Ping 延迟火花曲线。"
+        description="检视全网节点直连与 DERP 中继路径、一键单点打洞切直连、ML-KEM-768 后量子握手与 RDP / SSH 快捷连接。"
         actions={
           <>
+            {onNavigate ? (
+              <Button
+                size="sm"
+                variant={counts.derp > 0 ? "default" : "outline"}
+                onClick={() => onNavigate("direct")}
+              >
+                <Zap />
+                {counts.derp > 0 ? `直连攻坚 (${counts.derp})` : "直连攻坚"}
+              </Button>
+            ) : null}
             {onNavigate ? (
               <Button
                 size="sm"
@@ -216,7 +237,7 @@ export function DevicesPage({
                 onClick={() => onNavigate("topology")}
               >
                 <Network />
-                拓扑雷达视图
+                拓扑雷达
               </Button>
             ) : null}
             {onNavigate ? (
@@ -275,7 +296,7 @@ export function DevicesPage({
 
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-52 flex-1">
+          <div className="relative min-w-48 flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
               className="pr-8 pl-8"
@@ -370,28 +391,32 @@ export function DevicesPage({
               className="relative w-full"
               style={{ height: `${virtualizer.getTotalSize()}px` }}
             >
-              {virtualizer.getVirtualItems().map((vRow: { index: number; start: number }) => {
-                const p = filteredList[vRow.index];
-                const rowKey = p.id || p.dnsName || `${p.hostname}-${vRow.index}`;
-                return (
-                  <div
-                    key={rowKey}
-                    data-index={vRow.index}
-                    ref={virtualizer.measureElement}
-                    className="absolute top-0 left-0 w-full pb-2"
-                    style={{ transform: `translateY(${vRow.start}px)` }}
-                  >
-                    <DeviceCardRow
-                      peer={p}
-                      busy={busy}
-                      derpNames={derpNames}
-                      rate={peerRates[p.id]}
-                      onInspect={onInspectPeer}
-                      onUseExit={onUseExit}
-                    />
-                  </div>
-                );
-              })}
+              {virtualizer
+                .getVirtualItems()
+                .map((vRow: { index: number; start: number }) => {
+                  const p = filteredList[vRow.index];
+                  const rowKey =
+                    p.id || p.dnsName || `${p.hostname}-${vRow.index}`;
+                  return (
+                    <div
+                      key={rowKey}
+                      data-index={vRow.index}
+                      ref={virtualizer.measureElement}
+                      className="absolute top-0 left-0 w-full pb-2"
+                      style={{ transform: `translateY(${vRow.start}px)` }}
+                    >
+                      <DeviceCardRow
+                        peer={p}
+                        busy={busy}
+                        derpNames={derpNames}
+                        rate={peerRates[p.id]}
+                        onInspect={onInspectPeer}
+                        onUseExit={onUseExit}
+                        onRefresh={onRefresh}
+                      />
+                    </div>
+                  );
+                })}
             </div>
           </div>
         ) : (
@@ -407,6 +432,7 @@ export function DevicesPage({
                   rate={peerRates[p.id]}
                   onInspect={onInspectPeer}
                   onUseExit={onUseExit}
+                  onRefresh={onRefresh}
                 />
               );
             })}

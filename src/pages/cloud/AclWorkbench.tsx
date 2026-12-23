@@ -231,7 +231,7 @@ export function AclWorkbench({ creds }: { creds: CloudCreds }) {
               </SelectContent>
             </Select>
             <Input
-              className="h-8 max-w-xs font-mono text-xs"
+              className="min-w-44 flex-1 max-w-xs font-mono text-xs"
               placeholder={
                 previewType === "user"
                   ? "例如 alice@example.com"

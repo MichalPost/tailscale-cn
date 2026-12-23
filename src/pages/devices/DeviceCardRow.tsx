@@ -7,18 +7,22 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Terminal,
+  Zap,
 } from "lucide-react";
 import { toast } from "sonner";
 import { StatusDot } from "@/components/console/ActionPrimitives";
 import { PathBadge } from "@/components/console/PathBadge";
+import { DirectTransitionChip } from "@/components/direct/DirectTransitionChip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Hint } from "@/components/ui/tooltip";
 import {
   formatBytes,
   keyExpiryLabel,
   primaryPeerIp,
   tsApi,
+  type DirectUpgradeResultView,
   type PeerView,
   type PingResultView,
 } from "@/lib/tailscale";
@@ -32,6 +36,7 @@ export const DeviceCardRow = memo(function DeviceCardRow({
   rate,
   onInspect,
   onUseExit,
+  onRefresh,
 }: {
   peer: PeerView;
   busy: boolean;
@@ -39,9 +44,14 @@ export const DeviceCardRow = memo(function DeviceCardRow({
   rate?: { rxBps: number; txBps: number };
   onInspect: (peer: PeerView) => void;
   onUseExit: (target: string) => void;
+  onRefresh?: () => void;
 }) {
   const [pinging, setPinging] = useState(false);
   const [pingResult, setPingResult] = useState<PingResultView | null>(null);
+  const [punching, setPunching] = useState(false);
+  const [directRes, setDirectRes] = useState<DirectUpgradeResultView | null>(
+    null,
+  );
   const { copiedKey, copyWithFeedback } = useCopyFeedback<"ip" | "dns">();
 
   const exp = keyExpiryLabel(peer.keyExpiry, peer.expired);
@@ -50,8 +60,11 @@ export const DeviceCardRow = memo(function DeviceCardRow({
   const isWin = peer.os.toLowerCase().includes("windows");
   const relayCode = (peer.relay || "").toLowerCase();
   const relayCity = relayCode ? derpNames[relayCode] : "";
-  const hasLiveTraffic =
-    rate && (rate.rxBps > 32 || rate.txBps > 32);
+  const hasLiveTraffic = rate && (rate.rxBps > 32 || rate.txBps > 32);
+  const canPunchDirect =
+    !isSelf &&
+    peer.online &&
+    (peer.pathKind === "derp" || peer.pathKind === "idle");
 
   const handlePing = async () => {
     const target = primaryIp || peer.dnsName || peer.hostname;
@@ -60,9 +73,14 @@ export const DeviceCardRow = memo(function DeviceCardRow({
     try {
       const res = await tsApi.pingDetailed(target);
       setPingResult(res);
+      const pathDesc = res.direct
+        ? "直连"
+        : res.relay.toLowerCase().startsWith("peer-relay(")
+          ? "节点中继"
+          : `DERP(${res.relay || "中继"})`;
       const summary =
         res.latencyMs != null
-          ? `${res.latencyMs.toFixed(1)} ms · ${res.direct ? "直连" : `DERP(${res.relay || "中继"})`}`
+          ? `${res.latencyMs.toFixed(1)} ms · ${pathDesc}`
           : res.raw || "已连通";
       toast.success(`${peer.hostname || target}：${summary}`);
     } catch (e) {
@@ -73,11 +91,43 @@ export const DeviceCardRow = memo(function DeviceCardRow({
     }
   };
 
+  const handlePunchDirect = async () => {
+    const target = primaryIp || peer.dnsName || peer.hostname;
+    if (!target) return;
+    setPunching(true);
+    try {
+      const res = await tsApi.upgradePeerDirect(target);
+      setDirectRes(res);
+      if (res.upgradedToDirect) {
+        toast.success(
+          `${peer.hostname || target} 已切换为直连${res.bestLatencyMs != null ? ` (${res.bestLatencyMs.toFixed(1)} ms)` : ""}`,
+        );
+      } else {
+        toast.message(res.diagnosis);
+      }
+      onRefresh?.();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPunching(false);
+    }
+  };
+
   return (
-    <Card size="sm" className="transition-colors hover:border-primary/40">
+    <Card
+      size="sm"
+      accent={
+        peer.pathKind === "direct"
+          ? "success"
+          : peer.pathKind === "derp"
+            ? "warning"
+            : "none"
+      }
+      className="transition-colors hover:border-primary/40"
+    >
       <CardContent className="space-y-2">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 flex-1 basis-64 space-y-1.5">
+          <div className="min-w-0 flex-1 basis-60 space-y-1.5">
             <div className="flex flex-wrap items-center gap-1.5">
               <StatusDot
                 tone={peer.online ? "online" : "offline"}
@@ -107,7 +157,9 @@ export const DeviceCardRow = memo(function DeviceCardRow({
                   {exp}
                 </Badge>
               ) : null}
-              {pingResult?.latencyMs != null ? (
+              {directRes ? (
+                <DirectTransitionChip result={directRes} compact />
+              ) : pingResult?.latencyMs != null ? (
                 <Badge
                   variant={pingResult.direct ? "success" : "warning"}
                   className="font-mono tabular-nums"
@@ -130,8 +182,8 @@ export const DeviceCardRow = memo(function DeviceCardRow({
                 : ""}
             </p>
 
-            {(peer.tags.length > 0 ||
-              (peer.primaryRoutes && peer.primaryRoutes.length > 0)) ? (
+            {peer.tags.length > 0 ||
+            (peer.primaryRoutes && peer.primaryRoutes.length > 0) ? (
               <div className="flex flex-wrap gap-1">
                 {(peer.primaryRoutes || []).slice(0, 3).map((r) => (
                   <Badge key={r} variant="info" className="font-mono text-[11px]">
@@ -173,6 +225,20 @@ export const DeviceCardRow = memo(function DeviceCardRow({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            {canPunchDirect ? (
+              <Hint content="发起 4 轮 Disco UDP 打洞，尝试升级为低延迟直连">
+                <Button
+                  size="xs"
+                  variant={peer.pathKind === "derp" ? "default" : "outline"}
+                  loading={punching}
+                  onClick={() => void handlePunchDirect()}
+                >
+                  {!punching ? <Zap /> : null}
+                  切直连
+                </Button>
+              </Hint>
+            ) : null}
+
             {primaryIp ? (
               <Button
                 size="xs"
@@ -225,7 +291,7 @@ export const DeviceCardRow = memo(function DeviceCardRow({
                     RDP
                   </Button>
                 ) : null}
-                {(!isWin || peer.sshEnabled) ? (
+                {!isWin || peer.sshEnabled ? (
                   <Button
                     size="xs"
                     variant="outline"

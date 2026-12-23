@@ -43,9 +43,9 @@ export function IpForwardBanner({ active }: { active: boolean }) {
   if (hint.ok && hint.registryPersistent) {
     return (
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-success/35 bg-success-subtle/60 px-3.5 py-2 text-xs text-foreground">
-        <span className="flex items-center gap-2 leading-relaxed">
+        <span className="flex min-w-0 flex-1 items-center gap-2 leading-relaxed">
           <CheckCircle2 className="size-3.5 shrink-0 text-success" />
-          <span>{hint.detail}</span>
+          <span className="min-w-0 break-words">{hint.detail}</span>
         </span>
         <Badge variant="success">跨网卡转发就绪</Badge>
       </div>

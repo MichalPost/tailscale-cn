@@ -206,7 +206,7 @@ export function CloudOpsPanels({ creds }: { creds: CloudCreds }) {
         </CardContent>
       </Card>
 
-      <div className="grid gap-4 @md/page:grid-cols-2">
+      <div className="grid gap-4 @2xl/page:grid-cols-2">
         <Card>
           <CardHeader>
             <CardTitle>云端审计日志流与发现服务</CardTitle>

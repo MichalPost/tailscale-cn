@@ -3,10 +3,12 @@
 pub mod auth;
 pub mod cli;
 pub mod diag;
+pub mod direct;
 pub mod doctor;
 pub mod drive_mount;
 pub mod kernel;
 pub mod localapi;
+pub mod netcheck_parse;
 pub mod ports;
 pub mod prefs;
 pub mod quick_connect;
@@ -23,11 +25,16 @@ pub use diag::{
     ip_addrs, lock_action, lock_guide, lock_status, metrics_print, netcheck, ping_peer,
     ping_peer_detailed, whois,
 };
+pub use direct::{
+    batch_upgrade_direct, netcheck_structured, rebind_and_punch, upgrade_peer_direct,
+    BatchDirectUpgradeReportView, DerpRegionLatencyView, DirectUpgradeResultView,
+};
 pub use doctor::doctor_run;
 pub use drive_mount::{
     drive_mount_letter, drive_mounts, drive_unmount_letter, ensure_webclient, webclient_status,
 };
 pub use kernel::{ensure_kernel, kernel_info, stop_kernel, wake_kernel};
+pub use netcheck_parse::NetcheckReportView;
 pub use ports::{probe_endpoint, scan_local_ports};
 pub use prefs::{
     enable_ip_forward, ip_forward_hint, open_webclient_hint, set_exit_node, set_pref, set_running,
@@ -36,7 +43,7 @@ pub use prefs::{
 pub use quick_connect::quick_connect;
 pub use release::{build_metadata, check_github_release};
 pub use serve::{serve_publish, serve_remove, serve_reset, serve_set, serve_status};
-pub use status::{get_derp_map, get_status, invalidate_status_cache};
+pub use status::{get_derp_map, get_status, get_status_arc, invalidate_status_cache};
 pub use transfer::{
     default_download_dir, drive_list, drive_rename, drive_share, drive_unshare, file_receive,
     file_send, file_targets, stat_paths, waiting_files,

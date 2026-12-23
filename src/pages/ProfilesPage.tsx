@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
-import { Check, RefreshCw, Trash2, UserCheck, UserPlus } from "lucide-react";
+import {
+  Check,
+  Pencil,
+  RefreshCw,
+  Server,
+  Trash2,
+  UserCheck,
+  UserPlus,
+} from "lucide-react";
 import { toast } from "sonner";
 import { InlineConfirmButton } from "@/components/console/InlineConfirmButton";
 import { PageContainer, PageHeader } from "@/components/console/PageHeader";
@@ -12,13 +20,16 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { tsApi, type ProfileView } from "@/lib/tailscale";
+import { Input } from "@/components/ui/input";
+import { tsApi, type ProfileView, type StatusView } from "@/lib/tailscale";
 
 export function ProfilesPage({
+  status,
   busy,
   onAfterSwitch,
   onGoLogin,
 }: {
+  status?: StatusView | null;
   busy: boolean;
   onAfterSwitch: () => void;
   onGoLogin?: () => void;
@@ -27,6 +38,9 @@ export function ProfilesPage({
   const [loading, setLoading] = useState(false);
   const [actingId, setActingId] = useState<string | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [editingNick, setEditingNick] = useState(false);
+  const [nickDraft, setNickDraft] = useState("");
+  const [savingNick, setSavingNick] = useState(false);
 
   const loadProfiles = useCallback(async () => {
     setLoading(true);
@@ -73,6 +87,21 @@ export function ProfilesPage({
     }
   };
 
+  const handleSaveNickname = async () => {
+    setSavingNick(true);
+    try {
+      await tsApi.setStringPref("nickname", nickDraft.trim());
+      toast.success("已更新当前生效档案昵称");
+      setEditingNick(false);
+      await loadProfiles();
+      onAfterSwitch();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSavingNick(false);
+    }
+  };
+
   return (
     <PageContainer>
       <PageHeader
@@ -82,7 +111,6 @@ export function ProfilesPage({
         actions={
           <>
             <Button
-              type="button"
               size="sm"
               variant="outline"
               loading={loading}
@@ -92,7 +120,7 @@ export function ProfilesPage({
               刷新档案
             </Button>
             {onGoLogin ? (
-              <Button type="button" size="sm" onClick={onGoLogin}>
+              <Button size="sm" onClick={onGoLogin}>
                 <UserPlus />
                 登录新账号
               </Button>
@@ -101,11 +129,11 @@ export function ProfilesPage({
         }
       />
 
-      <Card>
+      <Card elevated>
         <CardHeader>
           <CardTitle>已保存的本机账号档案</CardTitle>
           <CardDescription>
-            切换档案后本机虚拟网卡 IP 与在线设备列表将自动切换至目标组网；可在「偏好设置」中为当前档案设置易读昵称。
+            切换档案后本机虚拟网卡 IP 与在线设备列表将即时切换至目标组网；当前生效档案支持原地修改备注昵称。
           </CardDescription>
         </CardHeader>
 
@@ -122,56 +150,97 @@ export function ProfilesPage({
             </div>
           ) : (
             profiles.map((p) => {
-              const title = p.nickname || p.account || p.tailnet || `档案 ${p.id}`;
+              const title =
+                p.nickname || p.account || p.tailnet || `档案 ${p.id}`;
               const isBusy = busy || actingId !== null;
+              const ctrlUrl =
+                p.controlUrl ||
+                (p.selected ? status?.prefs.controlUrl || "" : "");
+              const isHeadscale =
+                Boolean(ctrlUrl) &&
+                !ctrlUrl.includes("tailscale.com");
+
               return (
                 <div
                   key={p.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-3"
+                  className="space-y-2 rounded-lg border border-border bg-card px-3.5 py-3"
                 >
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <UserCheck className="size-3.5 shrink-0 text-primary" />
-                      <span className="truncate text-xs font-semibold text-foreground">
-                        {title}
-                      </span>
-                      {p.selected ? (
-                        <Badge variant="success">
-                          <Check className="size-3" />
-                          当前生效
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <UserCheck className="size-3.5 shrink-0 text-primary" />
+                        <span className="truncate text-xs font-semibold text-foreground">
+                          {title}
+                        </span>
+                        {p.selected ? (
+                          <Badge variant="success">
+                            <Check className="size-3" />
+                            当前生效
+                          </Badge>
+                        ) : null}
+                        <Badge variant={isHeadscale ? "info" : "neutral"}>
+                          <Server className="size-3" />
+                          {isHeadscale ? "Headscale 控制面" : "官方控制面"}
                         </Badge>
-                      ) : null}
-                      <Badge variant="neutral" className="font-mono">
-                        ID: {p.id}
-                      </Badge>
+                      </div>
+                      <p className="truncate font-mono text-[11px] text-muted-foreground">
+                        账号：{p.account || "—"} · 组网：{p.tailnet || "—"}
+                        {isHeadscale ? ` · ${ctrlUrl}` : ""}
+                      </p>
                     </div>
-                    <p className="truncate font-mono text-[11px] text-muted-foreground">
-                      账号：{p.account || "—"} · 组网：{p.tailnet || "—"}
-                    </p>
+
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      {p.selected ? (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          onClick={() => {
+                            setNickDraft(p.nickname || "");
+                            setEditingNick((v) => !v);
+                          }}
+                        >
+                          <Pencil />
+                          备注昵称
+                        </Button>
+                      ) : (
+                        <Button
+                          size="xs"
+                          loading={actingId === p.id}
+                          disabled={isBusy}
+                          onClick={() => void handleSwitch(p)}
+                        >
+                          切换至此档案
+                        </Button>
+                      )}
+                      <InlineConfirmButton
+                        size="xs"
+                        variant="ghost"
+                        icon={<Trash2 />}
+                        label="移除"
+                        confirmLabel="确认移除档案"
+                        disabled={isBusy || p.selected}
+                        onConfirm={() => handleRemove(p)}
+                      />
+                    </div>
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {!p.selected ? (
+                  {p.selected && editingNick ? (
+                    <div className="flex flex-wrap items-center gap-2 border-t border-border/70 pt-2">
+                      <Input
+                        className="min-w-44 flex-1 text-xs"
+                        placeholder="输入当前档案昵称，如：家庭 NAS 网 / 公司办公网"
+                        value={nickDraft}
+                        onChange={(e) => setNickDraft(e.target.value)}
+                      />
                       <Button
-                        type="button"
                         size="xs"
-                        loading={actingId === p.id}
-                        disabled={isBusy}
-                        onClick={() => void handleSwitch(p)}
+                        loading={savingNick}
+                        onClick={() => void handleSaveNickname()}
                       >
-                        切换至此档案
+                        保存昵称
                       </Button>
-                    ) : null}
-                    <InlineConfirmButton
-                      size="xs"
-                      variant="ghost"
-                      icon={<Trash2 />}
-                      label="移除"
-                      confirmLabel="确认移除档案"
-                      disabled={isBusy || p.selected}
-                      onConfirm={() => handleRemove(p)}
-                    />
-                  </div>
+                    </div>
+                  ) : null}
                 </div>
               );
             })

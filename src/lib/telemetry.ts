@@ -25,6 +25,7 @@ interface CounterRecord {
 }
 
 const MAX_SAMPLES = 28;
+const EMPTY_PEER_RATES: Record<string, { rxBps: number; txBps: number }> = {};
 
 export function formatRateBps(bytesPerSec: number): string {
   if (!Number.isFinite(bytesPerSec) || bytesPerSec <= 16) {
@@ -43,23 +44,37 @@ export function formatRateBps(bytesPerSec: number): string {
 export class TelemetryRollingBuffer {
   private prev: CounterRecord | null = null;
   private samples: TelemetrySample[] = [];
+  private lastSnapshot: TelemetrySnapshot = {
+    rxBps: 0,
+    txBps: 0,
+    totalRxBytes: 0,
+    totalTxBytes: 0,
+    peerRates: EMPTY_PEER_RATES,
+    samples: [],
+  };
 
   reset(): TelemetrySnapshot {
     this.prev = null;
     this.samples = [];
-    return {
+    this.lastSnapshot = {
       rxBps: 0,
       txBps: 0,
       totalRxBytes: 0,
       totalTxBytes: 0,
-      peerRates: {},
+      peerRates: EMPTY_PEER_RATES,
       samples: [],
     };
+    return this.lastSnapshot;
   }
 
   ingest(status: StatusView | null, nowMs = Date.now()): TelemetrySnapshot {
     if (!status) {
       return this.reset();
+    }
+
+    // 防抖保护：小于 300ms 的密集触发直接复用上一帧快照，杜绝追加虚假 0 B/s 样本拉低曲线
+    if (this.prev && nowMs <= this.prev.ts + 300) {
+      return this.lastSnapshot;
     }
 
     let totalRx = 0;
@@ -78,23 +93,22 @@ export class TelemetryRollingBuffer {
 
     let rxBps = 0;
     let txBps = 0;
-    const peerRates: Record<string, { rxBps: number; txBps: number }> = {};
+    let activePeerRates: Record<string, { rxBps: number; txBps: number }> | null = null;
 
-    if (this.prev && nowMs > this.prev.ts + 300) {
+    if (this.prev) {
       const dtSec = (nowMs - this.prev.ts) / 1000;
-      // 若服务重启或切换账号导致计数器回退，本轮速率平滑归零而非出现负尖峰
-      if (totalRx >= this.prev.totalRx && totalTx >= this.prev.totalTx) {
-        rxBps = (totalRx - this.prev.totalRx) / dtSec;
-        txBps = (totalTx - this.prev.totalTx) / dtSec;
-      }
-
       for (const [id, cur] of peerMap) {
         const old = this.prev.peers.get(id);
         if (old && cur.rx >= old.rx && cur.tx >= old.tx) {
-          peerRates[id] = {
-            rxBps: (cur.rx - old.rx) / dtSec,
-            txBps: (cur.tx - old.tx) / dtSec,
-          };
+          const pRx = (cur.rx - old.rx) / dtSec;
+          const pTx = (cur.tx - old.tx) / dtSec;
+          rxBps += pRx;
+          txBps += pTx;
+          // 仅记录有效传输速率 (> 16 B/s) 的活跃对端，令 98% 空闲 DeviceCardRow 的 rate=undefined 保持 React.memo 零重绘
+          if (pRx > 16 || pTx > 16) {
+            if (!activePeerRates) activePeerRates = {};
+            activePeerRates[id] = { rxBps: pRx, txBps: pTx };
+          }
         }
       }
     }
@@ -109,13 +123,14 @@ export class TelemetryRollingBuffer {
     const nextSample: TelemetrySample = { ts: nowMs, rxBps, txBps };
     this.samples = [...this.samples.slice(-(MAX_SAMPLES - 1)), nextSample];
 
-    return {
+    this.lastSnapshot = {
       rxBps,
       txBps,
       totalRxBytes: totalRx,
       totalTxBytes: totalTx,
-      peerRates,
+      peerRates: activePeerRates ?? EMPTY_PEER_RATES,
       samples: this.samples,
     };
+    return this.lastSnapshot;
   }
 }

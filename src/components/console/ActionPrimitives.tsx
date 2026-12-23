@@ -49,9 +49,9 @@ export function RemovableTag({
   onRemove: () => void;
 }) {
   const inner = (
-    <Badge variant={variant} className="max-w-full gap-1.5 py-1 pr-1 font-mono">
+    <Badge variant={variant} className="max-w-full gap-1.5 py-1 pr-1 font-mono [&>svg]:shrink-0">
       {icon}
-      <span className="truncate text-[11px]">{label}</span>
+      <span className="min-w-0 flex-1 truncate text-[11px] leading-snug">{label}</span>
       <Button
         size="icon-xs"
         variant="ghost"
@@ -100,7 +100,7 @@ export function MetricTile({
     >
       <CardContent className="space-y-1.5">
         <div className="flex items-center justify-between gap-1.5 text-xs text-muted-foreground">
-          <span>{label}</span>
+          <span className="min-w-0 truncate leading-snug">{label}</span>
           {copyValue ? (
             <Hint content={`复制 ${copyValue}`}>
               <Button
@@ -126,7 +126,7 @@ export function MetricTile({
           <Hint content={hint}>
             <div
               className={cn(
-                "truncate text-xs font-semibold text-foreground",
+                "truncate text-sm leading-snug font-semibold tracking-tight text-foreground",
                 mono && "font-mono tabular-nums",
               )}
             >
@@ -136,7 +136,7 @@ export function MetricTile({
         ) : (
           <div
             className={cn(
-              "text-xs font-semibold text-foreground whitespace-pre-wrap break-all",
+              "text-sm leading-snug font-semibold tracking-tight text-foreground whitespace-pre-wrap break-all",
               mono && "font-mono tabular-nums",
             )}
           >
@@ -145,7 +145,7 @@ export function MetricTile({
         )}
 
         {subvalue ? (
-          <div className="text-[11px] text-muted-foreground">{subvalue}</div>
+          <div className="min-w-0 text-[11px] leading-snug text-muted-foreground break-words">{subvalue}</div>
         ) : null}
       </CardContent>
     </Card>

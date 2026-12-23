@@ -68,7 +68,7 @@ export function ChipInput({
 
       <div className="flex flex-wrap gap-2">
         <Input
-          className="max-w-xs font-mono text-xs"
+          className="min-w-0 flex-1 max-w-xs font-mono text-xs"
           value={draft}
           disabled={disabled}
           placeholder={placeholder || "输入后按回车添加"}
@@ -180,7 +180,7 @@ export function NamedListEditor({
 
         <div className="flex flex-wrap gap-2 pt-1">
           <Input
-            className="max-w-xs font-mono text-xs"
+            className="min-w-0 flex-1 max-w-xs font-mono text-xs"
             value={name}
             disabled={disabled}
             placeholder={keyPlaceholder}

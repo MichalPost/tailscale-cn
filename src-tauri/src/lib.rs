@@ -5,7 +5,7 @@ mod tray;
 
 use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Manager,
+    Emitter, Manager,
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, ShortcutState};
 
@@ -26,7 +26,11 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_denylist(&["tray"])
+                .build(),
+        )
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--autostart"]),
@@ -46,6 +50,10 @@ pub fn run() {
             commands::ts_probe,
             commands::ts_status,
             commands::ts_derp_map,
+            commands::ts_netcheck_structured,
+            commands::ts_upgrade_peer_direct,
+            commands::ts_batch_upgrade_direct,
+            commands::ts_rebind_and_punch,
             commands::ts_set_running,
             commands::ts_set_pref,
             commands::ts_set_string_pref,
@@ -107,6 +115,9 @@ pub fn run() {
             commands::ts_check_github_release,
             commands::ts_set_shortcut_enabled,
             commands::ts_is_shortcut_enabled,
+            commands::ts_tray_navigate,
+            commands::ts_tray_hide,
+            commands::ts_tray_quit,
             commands::api_clear_cache,
             commands::api_catalog,
             commands::api_raw_call,
@@ -145,24 +156,36 @@ pub fn run() {
             let shortcut = commands::default_toggle_shortcut();
             let _ = app.global_shortcut().register(shortcut);
 
-            let initial_menu = tray::build_tray_menu_from_status(app.handle(), None)?;
             let mut tray_builder = TrayIconBuilder::with_id("main-tray")
-                .menu(&initial_menu)
-                .tooltip("TailCN · Tailscale 中文控制台")
+                .tooltip("TailCN · Tailscale 中文控制中心")
                 .show_menu_on_left_click(false)
-                .on_menu_event(|app, event| {
-                    tray::handle_menu_event(app, event.id().as_ref());
-                })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
+                .on_tray_icon_event(|tray, event| match event {
+                    TrayIconEvent::Click {
+                        button: MouseButton::Left | MouseButton::Right,
                         button_state: MouseButtonState::Up,
+                        position,
                         ..
-                    } = event
-                    {
+                    } => {
+                        tray::toggle_tray_flyout(tray.app_handle(), position.x, position.y);
+                    }
+                    TrayIconEvent::DoubleClick {
+                        button: MouseButton::Left,
+                        ..
+                    } => {
                         tray::show_main(tray.app_handle());
                     }
+                    _ => {}
                 });
+
+            #[cfg(target_os = "linux")]
+            {
+                let initial_menu = tray::actions::build_linux_fallback_menu(app.handle(), None)?;
+                tray_builder = tray_builder
+                    .menu(&initial_menu)
+                    .on_menu_event(|app, event| {
+                        tray::actions::handle_menu_event(app, event.id().as_ref());
+                    });
+            }
 
             if let Some(icon) = app.default_window_icon().cloned() {
                 tray_builder = tray_builder.icon(icon);
@@ -173,6 +196,7 @@ pub fn run() {
             if !autostart_hidden {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.show();
+                    let _ = window.emit("window-visibility", true);
                 }
             }
 
@@ -188,11 +212,29 @@ pub fn run() {
 
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                let _ = window.hide();
-                api.prevent_close();
+        .on_window_event(|window, event| match window.label() {
+            "tray" => match event {
+                tauri::WindowEvent::Focused(false) => {
+                    tray::mark_tray_blur();
+                    let _ = window.emit("tray-visibility", false);
+                    let _ = window.hide();
+                }
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    tray::mark_tray_blur();
+                    let _ = window.emit("tray-visibility", false);
+                    let _ = window.hide();
+                    api.prevent_close();
+                }
+                _ => {}
+            },
+            "main" => {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    let _ = window.emit("window-visibility", false);
+                    let _ = window.hide();
+                    api.prevent_close();
+                }
             }
+            _ => {}
         })
         .run(tauri::generate_context!())
         .unwrap_or_else(|e| {

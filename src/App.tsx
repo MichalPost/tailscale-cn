@@ -14,6 +14,8 @@ import { safeOpenUrl } from "@/lib/desktop";
 import { PREF_LABELS, tsApi, type PeerView } from "@/lib/tailscale";
 import { useTailscaleRuntime } from "@/lib/useTailscaleRuntime";
 
+const EMPTY_PEERS: PeerView[] = [];
+
 export default function App() {
   const [page, setPage] = useState<PageId>("overview");
   const [commandOpen, setCommandOpen] = useState(false);
@@ -63,7 +65,6 @@ export default function App() {
     cancelLoginWatch,
   } = useTailscaleRuntime(goPage);
 
-  // 保持已打开抽屉内的节点对象随最新状态自动刷新
   const liveInspectedPeer = useMemo(() => {
     if (!inspectedPeer) return null;
     if (inspectedPeer.id === "__self__") return inspectedPeer;
@@ -71,6 +72,27 @@ export default function App() {
       status?.peers.find((p) => p.id === inspectedPeer.id) || inspectedPeer
     );
   }, [inspectedPeer, status?.peers]);
+
+  const handleManualRefresh = useCallback(() => {
+    void refresh({ silent: false });
+  }, [refresh]);
+
+  const handleToggleRunning = useCallback(
+    (want: boolean) =>
+      runAction("toggle-running", () => tsApi.setRunning(want), {
+        ok: want ? "已连接到组网" : "已断开组网连接",
+        label: want ? "连接组网" : "断开组网",
+        rethrow: true,
+      }),
+    [runAction],
+  );
+
+  const handleConnect = useCallback(() => {
+    void runAction("toggle-running", () => tsApi.setRunning(true), {
+      ok: "已连接到组网",
+      label: "连接组网",
+    });
+  }, [runAction]);
 
   const handleSetPref = useCallback(
     (flag: string, value: boolean) => {
@@ -98,6 +120,7 @@ export default function App() {
     void runAction("kernel-start", () => tsApi.ensureKernel(), {
       ok: "组网服务已就绪。若尚未上线，请打开「连接」或点击「浏览器登录」。",
       label: "启动组网服务",
+      forceKernel: true,
     });
   }, [runAction]);
 
@@ -105,6 +128,7 @@ export default function App() {
     void runAction("kernel-stop", () => tsApi.stopKernel(), {
       ok: "组网服务已停止",
       label: "停止组网服务",
+      forceKernel: true,
     });
   }, [runAction]);
 
@@ -116,6 +140,108 @@ export default function App() {
     });
   }, [cancelLoginWatch, runAction]);
 
+  const handleReauth = useCallback(
+    (srv?: string) => {
+      void runAction("auth-reauth", () => tsApi.forceReauth(srv), {
+        label: "重新验证身份",
+      });
+    },
+    [runAction],
+  );
+
+  const handleSetExit = useCallback(
+    (t: string | null) => {
+      void runAction("set-exit", () => tsApi.setExitNode(t), {
+        ok: t
+          ? t === "auto:any"
+            ? "已切换为自动选择出口节点"
+            : `已将出口节点设为 ${t}`
+          : "已清除出口节点（恢复本机直出）",
+        label: "切换出口节点",
+      });
+    },
+    [runAction],
+  );
+
+  const handleUseExitFromDevices = useCallback(
+    (t: string) => {
+      void runAction("set-exit", () => tsApi.setExitNode(t), {
+        ok: `已将出口节点切换为 ${t}`,
+        label: "设置出口节点",
+      });
+    },
+    [runAction],
+  );
+
+  const handleFileSend = useCallback(
+    (paths: string[], target: string) =>
+      runAction("file-send", () => tsApi.fileSend(paths, target), {
+        label: "发送文件",
+        rethrow: true,
+      }),
+    [runAction],
+  );
+
+  const handleFileReceive = useCallback(
+    (dir: string, conflict: string) =>
+      runAction("file-receive", () => tsApi.fileReceive(dir, conflict), {
+        label: "收取文件",
+        rethrow: true,
+      }),
+    [runAction],
+  );
+
+  const handleServeStatus = useCallback(() => tsApi.serveStatus(), []);
+
+  const handleServePublish = useCallback(
+    (
+      target: string,
+      path: string,
+      funnel: boolean,
+      listenPort?: string,
+      protocol?: string,
+    ) =>
+      runAction(
+        "serve-publish",
+        () =>
+          tsApi.servePublish(target, path, funnel, listenPort, protocol),
+        {
+          ok: funnel
+            ? "已创建公网暴露 (Funnel) 映射"
+            : "已创建组网服务分享 (Serve) 映射",
+          label: "创建服务映射",
+          rethrow: true,
+        },
+      ),
+    [runAction],
+  );
+
+  const handleServeRemove = useCallback(
+    (listenPort: string, protocol: string, path: string, funnel: boolean) =>
+      runAction(
+        "serve-remove",
+        () => tsApi.serveRemove(listenPort, protocol, path, funnel),
+        {
+          ok: "已停用该条服务映射",
+          label: "停用服务映射",
+          rethrow: true,
+        },
+      ),
+    [runAction],
+  );
+
+  const handleServeReset = useCallback(
+    (funnel: boolean) =>
+      runAction("serve-reset", () => tsApi.serveReset(funnel), {
+        ok: funnel
+          ? "已清空全部公网暴露 (Funnel) 映射"
+          : "已清空全部组网服务分享 (Serve) 映射",
+        label: "清空服务映射",
+        rethrow: true,
+      }),
+    [runAction],
+  );
+
   const openAdminConsole = useCallback(() => {
     const url = status?.adminUrl || "https://login.tailscale.com/admin/machines";
     void safeOpenUrl(url).catch((e) =>
@@ -123,7 +249,17 @@ export default function App() {
     );
   }, [status?.adminUrl]);
 
+  const openCommand = useCallback(() => setCommandOpen(true), []);
+
   const isRunning = status?.backendState === "Running";
+  const peerOnlineCount = useMemo(
+    () => (status?.peers || []).filter((p) => p.online).length,
+    [status?.peers],
+  );
+  const directPlusRelay =
+    (status?.pathSummary.direct ?? 0) + (status?.pathSummary.peerRelay ?? 0);
+  const derpCount = status?.pathSummary.derp ?? 0;
+
   const accountHint = status?.account.loginName || status?.account.displayName;
   const sidebarFooter = useMemo(
     () => (
@@ -153,10 +289,14 @@ export default function App() {
         page={page}
         onPage={goPage}
         onPrefetch={prefetchPage}
-        onOpenCommand={() => setCommandOpen(true)}
+        onOpenCommand={openCommand}
         pending={navPending}
         rxBps={telemetry.rxBps}
         txBps={telemetry.txBps}
+        connected={isRunning}
+        directCount={directPlusRelay}
+        derpCount={derpCount}
+        peerOnlineCount={peerOnlineCount}
         waitingFilesCount={waitingFilesCount}
         healthAlertsCount={status?.health?.length ?? 0}
         footer={sidebarFooter}
@@ -195,112 +335,25 @@ export default function App() {
           onDrillDevices={drillDevices}
           onInspectPeer={setInspectedPeer}
           onNavigate={goPage}
-          onRefresh={() => void refresh({ silent: false })}
-          onToggleRunning={(want: boolean) =>
-            runAction("toggle-running", () => tsApi.setRunning(want), {
-              ok: want ? "已连接到组网" : "已断开组网连接",
-              label: want ? "连接组网" : "断开组网",
-              rethrow: true,
-            })
-          }
-          onConnect={() =>
-            void runAction("toggle-running", () => tsApi.setRunning(true), {
-              ok: "已连接到组网",
-              label: "连接组网",
-            })
-          }
+          onRefresh={handleManualRefresh}
+          onToggleRunning={handleToggleRunning}
+          onConnect={handleConnect}
           onStartKernel={startKernel}
           onStopKernel={stopKernel}
           onLogin={browserLogin}
           onLogout={handleLogout}
-          onReauth={(srv?: string) =>
-            void runAction("auth-reauth", () => tsApi.forceReauth(srv), {
-              label: "重新验证身份",
-            })
-          }
+          onReauth={handleReauth}
           onOpenAdmin={openAdminConsole}
-          onSetExit={(t: string | null) =>
-            void runAction("set-exit", () => tsApi.setExitNode(t), {
-              ok: t
-                ? t === "auto:any"
-                  ? "已切换为自动选择出口节点"
-                  : `已将出口节点设为 ${t}`
-                : "已清除出口节点（恢复本机直出）",
-              label: "切换出口节点",
-            })
-          }
-          onUseExitFromDevices={(t: string) =>
-            void runAction("set-exit", () => tsApi.setExitNode(t), {
-              ok: `已将出口节点切换为 ${t}`,
-              label: "设置出口节点",
-            })
-          }
+          onSetExit={handleSetExit}
+          onUseExitFromDevices={handleUseExitFromDevices}
           onPref={handleSetPref}
           onStringPref={handleSetStringPref}
-          onFileSend={(paths: string[], target: string) =>
-            runAction("file-send", () => tsApi.fileSend(paths, target), {
-              label: "发送文件",
-              rethrow: true,
-            })
-          }
-          onFileReceive={(dir: string, conflict: string) =>
-            runAction("file-receive", () => tsApi.fileReceive(dir, conflict), {
-              label: "收取文件",
-              rethrow: true,
-            })
-          }
-          onServeStatus={() => tsApi.serveStatus()}
-          onServePublish={(
-            target: string,
-            path: string,
-            funnel: boolean,
-            listenPort?: string,
-            protocol?: string,
-          ) =>
-            runAction(
-              "serve-publish",
-              () =>
-                tsApi.servePublish(
-                  target,
-                  path,
-                  funnel,
-                  listenPort,
-                  protocol,
-                ),
-              {
-                ok: funnel
-                  ? "已创建公网暴露 (Funnel) 映射"
-                  : "已创建组网服务分享 (Serve) 映射",
-                label: "创建服务映射",
-                rethrow: true,
-              },
-            )
-          }
-          onServeRemove={(
-            listenPort: string,
-            protocol: string,
-            path: string,
-            funnel: boolean,
-          ) =>
-            runAction(
-              "serve-remove",
-              () => tsApi.serveRemove(listenPort, protocol, path, funnel),
-              {
-                ok: "已停用该条服务映射",
-                label: "停用服务映射",
-                rethrow: true,
-              },
-            )
-          }
-          onServeReset={(funnel: boolean) =>
-            runAction("serve-reset", () => tsApi.serveReset(funnel), {
-              ok: funnel
-                ? "已清空全部公网暴露 (Funnel) 映射"
-                : "已清空全部仅组网 (Serve) 映射",
-              label: "清空服务映射",
-              rethrow: true,
-            })
-          }
+          onFileSend={handleFileSend}
+          onFileReceive={handleFileReceive}
+          onServeStatus={handleServeStatus}
+          onServePublish={handleServePublish}
+          onServeRemove={handleServeRemove}
+          onServeReset={handleServeReset}
         />
       </AppShell>
 
@@ -314,23 +367,19 @@ export default function App() {
         onOpenChange={(open) => {
           if (!open) setInspectedPeer(null);
         }}
-        onUseExit={(t) =>
-          void runAction("set-exit", () => tsApi.setExitNode(t), {
-            ok: `已将出口节点切换为 ${t}`,
-            label: "设置出口节点",
-          })
-        }
+        onUseExit={handleUseExitFromDevices}
         onNavigate={goPage}
+        onRefresh={handleManualRefresh}
       />
 
       <CommandPalette
         open={commandOpen}
         onOpenChange={setCommandOpen}
         running={isRunning}
-        peers={status?.peers || []}
+        peers={status?.peers || EMPTY_PEERS}
         onNavigate={goPage}
         onInspectPeer={setInspectedPeer}
-        onRefresh={() => void refresh({ silent: false })}
+        onRefresh={handleManualRefresh}
         onToggleConnect={() =>
           void runAction(
             "toggle-running",

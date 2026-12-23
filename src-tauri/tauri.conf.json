@@ -14,12 +14,28 @@
       {
         "label": "main",
         "title": "TailCN · Tailscale 中文客户端",
-        "width": 1080,
-        "height": 740,
-        "minWidth": 900,
-        "minHeight": 580,
+        "width": 1060,
+        "height": 680,
+        "minWidth": 480,
+        "minHeight": 500,
         "visible": false,
         "center": true
+      },
+      {
+        "label": "tray",
+        "title": "TailCN 托盘控制中心",
+        "url": "index.html?view=tray",
+        "width": 372,
+        "height": 556,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "shadow": true,
+        "focus": true
       }
     ],
     "security": {
