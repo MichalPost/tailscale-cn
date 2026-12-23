@@ -103,6 +103,8 @@ pub fn run() {
             commands::ts_appc_routes,
             commands::ts_quick_connect,
             commands::ts_doctor_run,
+            commands::ts_build_metadata,
+            commands::ts_check_github_release,
             commands::ts_set_shortcut_enabled,
             commands::ts_is_shortcut_enabled,
             commands::api_clear_cache,

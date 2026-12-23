@@ -7,9 +7,9 @@ import {
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { load } from "@tauri-apps/plugin-store";
-import { check } from "@tauri-apps/plugin-updater";
+import { check, type DownloadEvent } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
-import { isTauriRuntime } from "@/lib/tailscale";
+import { isTauriRuntime, tsApi, type BuildMetadataView } from "@/lib/tailscale";
 import {
   COLOR_THEME_STORAGE_KEY,
   isValidColorTheme,
@@ -17,10 +17,32 @@ import {
 } from "@/lib/theme";
 
 const STORE = "tailcn-settings.json";
+let cachedBuildMeta: BuildMetadataView | null = null;
 
 async function settings() {
   if (!isTauriRuntime()) return null;
   return load(STORE, { defaults: {}, autoSave: true });
+}
+
+export async function getBuildMetadata(): Promise<BuildMetadataView> {
+  if (cachedBuildMeta) return cachedBuildMeta;
+  if (isTauriRuntime()) {
+    try {
+      cachedBuildMeta = await tsApi.buildMetadata();
+      return cachedBuildMeta;
+    } catch {
+      /* fallback below */
+    }
+  }
+  return {
+    appVersion: import.meta.env.VITE_APP_VERSION || "0.2.0",
+    gitSha: (import.meta.env.VITE_GIT_SHA || "dev").slice(0, 9),
+    buildDate: import.meta.env.VITE_BUILD_DATE || "dev",
+    targetTriple: "web-preview",
+    repoSlug: "MichalPost/tailscale-cn",
+    bundledKernelVersion: import.meta.env.VITE_KERNEL_VERSION || "1.106.7",
+    wintunVersion: "0.14.1",
+  };
 }
 
 export async function safeOpenUrl(url: string): Promise<void> {
@@ -200,27 +222,76 @@ export async function pickSavePath(defaultPath?: string): Promise<string | null>
 
 export interface UpdateCheckResult {
   available: boolean;
+  channel: "tauri-signed" | "github-release";
   version?: string;
   notes?: string;
-  install?: () => Promise<void>;
+  htmlUrl?: string;
+  nsisUrl?: string;
+  sha256Url?: string;
+  install?: (onProgress?: (pct: number) => void) => Promise<void>;
 }
 
-/** 先检查更新并返回元信息，由用户点击确认后再下载重启（绝不静默强行重启）。 */
+/**
+ * 双通道高韧性版本检查：
+ * 1. 优先尝试 Tauri Updater 签名通道（latest.json，支持实时字节下载进度条与内嵌 NSIS 钩子热升级）。
+ * 2. 若仓库尚未配置 TAURI_SIGNING_PRIVATE_KEY 导致无 latest.json，无缝降级至 Rust GitHub Release API 通道，
+ *    自动识别最新安装包（过滤 oss-kernel-v* 内核资产池预发布标签）并提供一键直链下载与 SHA256 核验。
+ */
 export async function probeUpdate(): Promise<UpdateCheckResult> {
   if (!isTauriRuntime()) {
     throw new Error("检查安装包更新仅在桌面客户端内可用");
   }
-  const update = await check();
-  if (!update) {
-    return { available: false };
+
+  try {
+    const update = await check({ timeout: 6500 });
+    if (update) {
+      return {
+        available: true,
+        channel: "tauri-signed",
+        version: update.version,
+        notes: update.body || undefined,
+        install: async (onProgress?: (pct: number) => void) => {
+          let totalBytes = 0;
+          let receivedBytes = 0;
+          await update.downloadAndInstall((ev: DownloadEvent) => {
+            if (ev.event === "Started") {
+              totalBytes = ev.data.contentLength || 0;
+              onProgress?.(2);
+            } else if (ev.event === "Progress") {
+              receivedBytes += ev.data.chunkLength;
+              if (totalBytes > 0) {
+                const pct = Math.min(99, Math.round((receivedBytes / totalBytes) * 100));
+                onProgress?.(pct);
+              }
+            } else if (ev.event === "Finished") {
+              onProgress?.(100);
+            }
+          });
+          await relaunch();
+        },
+      };
+    }
+    return { available: false, channel: "tauri-signed" };
+  } catch {
+    const rel = await tsApi.checkGithubRelease();
+    if (!rel.hasUpdate) {
+      return {
+        available: false,
+        channel: "github-release",
+        htmlUrl: rel.htmlUrl,
+      };
+    }
+    return {
+      available: true,
+      channel: "github-release",
+      version: rel.latestTag.replace(/^v/i, ""),
+      notes: rel.notes || undefined,
+      htmlUrl: rel.htmlUrl,
+      nsisUrl: rel.nsisUrl || undefined,
+      sha256Url: rel.sha256Url || undefined,
+      install: async () => {
+        await safeOpenUrl(rel.nsisUrl || rel.htmlUrl);
+      },
+    };
   }
-  return {
-    available: true,
-    version: update.version,
-    notes: update.body || undefined,
-    install: async () => {
-      await update.downloadAndInstall();
-      await relaunch();
-    },
-  };
 }

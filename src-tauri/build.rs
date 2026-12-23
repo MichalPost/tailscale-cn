@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 const BSD_LICENSE_FALLBACK: &str = "\
 BSD 3-Clause License — Tailscale Open Source Components
@@ -25,12 +26,57 @@ IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
 DISCLAIMED.
 ";
 
+fn resolve_git_sha() -> String {
+    if let Ok(env_sha) = std::env::var("TAILCN_GIT_SHA") {
+        let s = env_sha.trim();
+        if !s.is_empty() {
+            return s.chars().take(9).collect();
+        }
+    }
+    if let Ok(gh_sha) = std::env::var("GITHUB_SHA") {
+        let s = gh_sha.trim();
+        if !s.is_empty() {
+            return s.chars().take(9).collect();
+        }
+    }
+    Command::new("git")
+        .args(["rev-parse", "--short=9", "HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "local-dev".into())
+}
+
 fn main() {
+    println!("cargo:rerun-if-changed=resources/kernel/VERSION.txt");
+    println!("cargo:rerun-if-env-changed=TAILCN_GIT_SHA");
+    println!("cargo:rerun-if-env-changed=TAILCN_BUILD_DATE");
+    println!("cargo:rerun-if-env-changed=GITHUB_REPOSITORY");
+
     let kernel_dir = Path::new("resources/kernel");
     let license_file = kernel_dir.join("LICENSE-TAILSCALE.txt");
     if !license_file.exists() {
         let _ = fs::create_dir_all(kernel_dir);
         let _ = fs::write(&license_file, BSD_LICENSE_FALLBACK);
     }
+
+    let git_sha = resolve_git_sha();
+    let build_date = std::env::var("TAILCN_BUILD_DATE")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "dev".into());
+    let target = std::env::var("TARGET").unwrap_or_else(|_| std::env::consts::ARCH.into());
+    let repo = std::env::var("GITHUB_REPOSITORY")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "MichalPost/tailscale-cn".into());
+
+    println!("cargo:rustc-env=TAILCN_GIT_SHA={git_sha}");
+    println!("cargo:rustc-env=TAILCN_BUILD_DATE={build_date}");
+    println!("cargo:rustc-env=TAILCN_TARGET_TRIPLE={target}");
+    println!("cargo:rustc-env=TAILCN_REPO_SLUG={repo}");
+
     tauri_build::build()
 }

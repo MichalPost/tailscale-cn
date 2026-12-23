@@ -85,6 +85,7 @@ export function PrefsPage({
 
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [downloadPct, setDownloadPct] = useState<number | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
 
   useEffect(() => {
@@ -133,7 +134,7 @@ export function PrefsPage({
             {kernel?.bundled ? "内嵌内核已集成" : "外部系统内核"}
           </Badge>
         }
-        description="自由定制 8 款 OKLCH 感知均匀色彩主题、界面排版密度与卡片圆角风格，并管理内嵌组网服务与桌面常驻行为。"
+        description="自由定制 8 款 OKLCH 感知均匀色彩主题、界面排版密度与卡片圆角风格，并管理内嵌内核组网服务与桌面常驻行为。"
       />
 
       <Card>
@@ -195,7 +196,7 @@ export function PrefsPage({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Cpu className="size-4 text-primary" />
-              <CardTitle>内嵌组网内核与系统服务</CardTitle>
+              <CardTitle>内嵌内核与组网服务</CardTitle>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               <Button
@@ -205,14 +206,14 @@ export function PrefsPage({
                 onClick={onStartKernel}
               >
                 <Play />
-                {kernel?.ready ? "重新校验 / 修复服务" : "启动并修复服务"}
+                {kernel?.ready ? "重新校验 / 修复服务" : "启动组网服务"}
               </Button>
               {kernel?.ready ? (
                 <InlineConfirmButton
                   size="xs"
                   variant="ghost"
                   icon={<Square />}
-                  label="停止后台服务"
+                  label="停止组网服务"
                   confirmLabel="确认停止服务"
                   disabled={busy}
                   onConfirm={onStopKernel}
@@ -228,7 +229,7 @@ export function PrefsPage({
         <CardContent className="space-y-3">
           <div className="flex flex-wrap gap-1.5">
             <Badge variant={kernel?.ready ? "success" : "warning"}>
-              服务状态：{kernel?.ready ? "运行中" : "未就绪"}
+              组网服务：{kernel?.ready ? "运行中" : "未就绪"}
             </Badge>
             <Badge variant={kernel?.serviceOurs ? "info" : "neutral"}>
               归属：{kernel?.serviceOurs ? "TailCN 内嵌内核" : "系统已有服务"}
@@ -263,7 +264,7 @@ export function PrefsPage({
         <CardHeader>
           <CardTitle>本机标识</CardTitle>
           <CardDescription>
-            设备名用于生成组网 DNS 域名；档案昵称用于区分本机保存的多套账号配置。
+            设备名用于生成组网 DNS (MagicDNS) 域名；档案昵称用于区分本机保存的多套账号配置。
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-3 @md/page:grid-cols-2">
@@ -334,7 +335,7 @@ export function PrefsPage({
         <CardContent className="space-y-2.5">
           <SettingRow
             label="开机自动启动 TailCN 界面"
-            description="登录 Windows 桌面时自动在系统托盘常驻（底层 Tailscale 系统服务本身已开机自启）。"
+            description="登录 Windows 桌面时自动在系统托盘常驻（底层组网服务本身已开机自启）。"
             checked={autostart}
             onChange={async (v: boolean) => {
               try {
@@ -387,7 +388,7 @@ export function PrefsPage({
           />
 
           <SettingRow
-            label="本机网页管理端口 (5252)"
+            label="本机网页管理 (5252)"
             description="在组网 IP 的 5252 端口开启内置轻量网页管理端。"
             checked={Boolean(prefs?.webclient)}
             disabled={busy || !status}
@@ -434,7 +435,7 @@ export function PrefsPage({
             </Button>
           </div>
           <CardDescription>
-            内嵌开源编译版内核（基线 {kernel?.versionFile || status?.version || "v1.106.7"}）随安装包一体升级。
+            内嵌内核（基线 {kernel?.versionFile || status?.version || "v1.106.7"}）随安装包一体升级，支持 NSIS 签名热升级与 GitHub Release 双通道。
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
@@ -445,7 +446,7 @@ export function PrefsPage({
                   发现新版本 v{updateInfo.version}
                 </p>
                 {updateInfo.notes ? (
-                  <p className="text-muted-foreground">{updateInfo.notes}</p>
+                  <p className="line-clamp-2 text-muted-foreground">{updateInfo.notes}</p>
                 ) : null}
               </div>
               <Button
@@ -454,17 +455,23 @@ export function PrefsPage({
                 onClick={async () => {
                   if (!updateInfo.install) return;
                   setInstallingUpdate(true);
+                  setDownloadPct(0);
                   try {
-                    await updateInfo.install();
+                    await updateInfo.install((pct) => setDownloadPct(pct));
                   } catch (e) {
                     toast.error(e instanceof Error ? e.message : String(e));
                   } finally {
                     setInstallingUpdate(false);
+                    setDownloadPct(null);
                   }
                 }}
               >
                 <Download />
-                确认下载并重启更新
+                {updateInfo.channel === "tauri-signed"
+                  ? downloadPct !== null
+                    ? `下载中 ${downloadPct}%`
+                    : "确认下载并重启更新"
+                  : "前往下载 NSIS 安装包"}
               </Button>
             </div>
           ) : updateInfo && !updateInfo.available ? (

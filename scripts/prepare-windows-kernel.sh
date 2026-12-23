@@ -2,11 +2,11 @@
 # Prepare open-source Tailscale Windows kernel into src-tauri/resources/kernel/
 #
 # Resolution order (only rebuild when the pinned official version changes):
-#   1. Local files already match TAILSCALE_VERSION (and are valid >64KB PE binaries)
-#   2. Download versioned zip from GitHub Release tag oss-kernel-v$VER
-#   3. Build from source (requires Go 1.27+) — CI then publishes the zip for next runs
+#   1. Local files already match TAILSCALE_VERSION (and are valid >64KB MZ PE binaries)
+#   2. Download versioned zip from GitHub Release tag oss-kernel-v$VER (gh CLI -> public curl fallback)
+#   3. Cross-compile / build from source (CGO_ENABLED=0 GOOS=windows GOARCH=amd64)
 #
-# On non-Windows hosts, writes resource placeholders so Tauri resource paths resolve.
+# Set FORCE_WINDOWS_KERNEL=1 on Linux/macOS CI runners to cross-compile real Windows PE binaries.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -18,8 +18,8 @@ WINTUN_SHA="07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51"
 KERNEL_TAG="oss-kernel-v${VER}"
 KERNEL_ASSET="tailcn-kernel-windows-amd64.zip"
 REPO="${GITHUB_REPOSITORY:-MichalPost/tailscale-cn}"
-# Set SKIP_BUILD=1 to only reuse/download (exit 2 if a compile is required).
 SKIP_BUILD="${SKIP_BUILD:-0}"
+FORCE_REBUILD="${FORCE_REBUILD_KERNEL:-0}"
 
 to_native() {
   local p="$1"
@@ -49,22 +49,10 @@ verify_sha256() {
     echo "${expected}  ${file}" | shasum -a 256 -c -
     return 0
   fi
-  local ps
-  ps="$(command -v powershell.exe || command -v powershell || true)"
-  if [[ -n "$ps" ]]; then
-    local f_win actual
-    f_win="$(to_native "$file")"
-    actual="$("$ps" -NoProfile -Command "(Get-FileHash -LiteralPath '$f_win' -Algorithm SHA256).Hash.ToLower()" | tr -d '[:space:]')"
-    if [[ "$actual" != "${expected,,}" ]]; then
-      echo "SHA256 mismatch for $file: expected $expected, got $actual" >&2
-      return 1
-    fi
-    return 0
-  fi
   local py
   py="$(command -v python3 || command -v python || true)"
   if [[ -n "$py" ]]; then
-    "$py" - "$file" "$expected" <<'PY'
+    "$py" - "$(to_native "$file")" "$expected" <<'PY'
 import hashlib, sys
 h = hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest().lower()
 if h != sys.argv[2].lower():
@@ -72,7 +60,7 @@ if h != sys.argv[2].lower():
 PY
     return 0
   fi
-  echo "No SHA256 verification tool available (need sha256sum, shasum, powershell, or python)" >&2
+  echo "No SHA256 verification tool available" >&2
   return 1
 }
 
@@ -102,11 +90,23 @@ DISCLAIMED.
 EOF
 }
 
+is_valid_pe_binary() {
+  local f="$1"
+  [[ -s "$f" ]] || return 1
+  local sz
+  sz="$(wc -c <"$f" | tr -d '[:space:]')"
+  [[ "$sz" -gt 65536 ]] || return 1
+  local magic
+  magic="$(dd if="$f" bs=1 count=2 2>/dev/null || true)"
+  [[ "$magic" == "MZ" ]] || return 1
+  return 0
+}
+
 kernel_ready() {
-  [[ -s "$OUT/tailscale.exe" && -s "$OUT/tailscaled.exe" && -s "$OUT/wintun.dll" && -f "$OUT/VERSION.txt" ]] || return 1
+  [[ -f "$OUT/VERSION.txt" ]] || return 1
   [[ "$(tr -d '[:space:]' <"$OUT/VERSION.txt")" == "$VER" ]] || return 1
   for pe in tailscale.exe tailscaled.exe wintun.dll; do
-    [[ "$(wc -c <"$OUT/$pe" | tr -d '[:space:]')" -gt 65536 ]] || return 1
+    is_valid_pe_binary "$OUT/$pe" || return 1
   done
   return 0
 }
@@ -122,7 +122,7 @@ if [[ "${OS:-}" == "Windows_NT" ]]; then
 fi
 
 if [[ "$is_windows" != "1" && "${FORCE_WINDOWS_KERNEL:-}" != "1" ]]; then
-  echo "Non-Windows host: writing resource placeholders into $OUT"
+  echo "Non-Windows host (without FORCE_WINDOWS_KERNEL=1): writing resource placeholders into $OUT"
   printf 'placeholder' >"$OUT/tailscale.exe"
   printf 'placeholder' >"$OUT/tailscaled.exe"
   printf 'placeholder' >"$OUT/wintun.dll"
@@ -132,53 +132,75 @@ if [[ "$is_windows" != "1" && "${FORCE_WINDOWS_KERNEL:-}" != "1" ]]; then
   exit 0
 fi
 
-echo "Preparing Tailscale OSS kernel v${VER} → $OUT"
+echo "Preparing Tailscale embedded kernel v${VER} (Wintun ${WINTUN_VER}) → $OUT"
 
-if kernel_ready; then
+if [[ "$FORCE_REBUILD" != "1" ]] && kernel_ready; then
   [[ -f "$OUT/LICENSE-TAILSCALE.txt" ]] || write_bsd_license_notice
-  echo "Kernel v${VER} already present — skip clone/build"
+  echo "Kernel v${VER} already verified in local/cached directory — skipping download & compile."
   write_ci_output action local
   exit 0
 fi
 
-TMP="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/tailcn-kernel-$$"
-mkdir -p "$TMP"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/tailcn-kernel.XXXXXX")"
 cleanup() { rm -rf "$TMP"; }
 trap cleanup EXIT
 
-download_kernel_release() {
-  local zip="$TMP/$KERNEL_ASSET"
-  local url="https://github.com/${REPO}/releases/download/${KERNEL_TAG}/${KERNEL_ASSET}"
-  echo "Trying persistent kernel release: $url"
+extract_zip_portable() {
+  local zip_path="$1"
+  local dest_dir="$2"
+  rm -rf "$dest_dir"
+  mkdir -p "$dest_dir"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q -o "$zip_path" -d "$dest_dir"
+    return 0
+  fi
+  local py
+  py="$(command -v python3 || command -v python || true)"
+  if [[ -n "$py" ]]; then
+    "$py" - "$(to_native "$zip_path")" "$(to_native "$dest_dir")" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "r") as zf:
+    zf.extractall(sys.argv[2])
+PY
+    return 0
+  fi
+  if command -v tar >/dev/null 2>&1; then
+    tar -xf "$zip_path" -C "$dest_dir"
+    return 0
+  fi
+  return 1
+}
 
-  if command -v gh >/dev/null 2>&1; then
-    if ! gh release download "$KERNEL_TAG" \
+download_kernel_release() {
+  [[ "$FORCE_REBUILD" == "1" ]] && return 1
+  local zip="$TMP/$KERNEL_ASSET"
+  local native_tmp
+  native_tmp="$(to_native "$TMP")"
+  local url="https://github.com/${REPO}/releases/download/${KERNEL_TAG}/${KERNEL_ASSET}"
+  echo "Checking persistent kernel release: ${REPO}@${KERNEL_TAG}"
+
+  local downloaded=0
+  if command -v gh >/dev/null 2>&1 && [[ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]]; then
+    if gh release download "$KERNEL_TAG" \
       --repo "$REPO" \
       --pattern "$KERNEL_ASSET" \
-      --dir "$TMP" \
-      --clobber 2>/dev/null; then
-      return 1
-    fi
-  else
-    if ! curl -fsSL "$url" -o "$zip"; then
-      return 1
+      --dir "$native_tmp" \
+      --clobber; then
+      downloaded=1
     fi
   fi
 
-  if [[ ! -f "$zip" ]]; then
-    zip="$(find "$TMP" -maxdepth 1 -name "$KERNEL_ASSET" | head -n 1 || true)"
+  if [[ "$downloaded" != "1" ]]; then
+    if curl -fsSL --retry 2 --connect-timeout 10 "$url" -o "$zip" 2>/dev/null; then
+      downloaded=1
+    fi
   fi
-  [[ -n "${zip:-}" && -f "$zip" ]] || return 1
+
+  [[ "$downloaded" == "1" && -s "$zip" ]] || return 1
 
   local extract="$TMP/kernel-release"
-  rm -rf "$extract"
-  mkdir -p "$extract"
-  if command -v unzip >/dev/null 2>&1; then
-    unzip -o "$zip" -d "$extract"
-  elif command -v tar >/dev/null 2>&1; then
-    tar -xf "$zip" -C "$extract"
-  else
-    echo "Need unzip or tar to extract $KERNEL_ASSET" >&2
+  if ! extract_zip_portable "$zip" "$extract"; then
+    echo "Failed to extract $KERNEL_ASSET" >&2
     return 1
   fi
 
@@ -201,90 +223,48 @@ download_kernel_release() {
   fi
 
   if ! kernel_ready; then
-    echo "Downloaded kernel failed version/sanity check" >&2
+    echo "Downloaded kernel failed MZ PE/version check" >&2
     return 1
   fi
-  echo "Reused kernel v${VER} from Release ${KERNEL_TAG}"
+  echo "Reused prebuilt kernel v${VER} from Release ${KERNEL_TAG}"
   return 0
 }
 
 fetch_wintun() {
-  echo "Downloading wintun ${WINTUN_VER}"
-  curl -fsSL "$WINTUN_URL" -o "$TMP/wintun.zip"
+  echo "Downloading & verifying Wintun ${WINTUN_VER}"
+  curl -fsSL --retry 3 "$WINTUN_URL" -o "$TMP/wintun.zip"
   verify_sha256 "$TMP/wintun.zip" "$WINTUN_SHA"
 
-  local member="wintun/bin/amd64/wintun.dll"
   local extract_dir="$TMP/wintun-extract"
-  rm -rf "$extract_dir"
-  mkdir -p "$extract_dir"
+  extract_zip_portable "$TMP/wintun.zip" "$extract_dir"
 
-  if command -v unzip >/dev/null 2>&1; then
-    unzip -o "$TMP/wintun.zip" "$member" -d "$extract_dir"
-  elif command -v tar >/dev/null 2>&1 && tar -tf "$TMP/wintun.zip" >/dev/null 2>&1; then
-    tar -xf "$TMP/wintun.zip" -C "$extract_dir" "$member"
-  elif command -v powershell.exe >/dev/null 2>&1 || command -v powershell >/dev/null 2>&1; then
-    local ps zip_win dest_win
-    ps="$(command -v powershell.exe || command -v powershell)"
-    zip_win="$(to_native "$TMP/wintun.zip")"
-    dest_win="$(to_native "$extract_dir")"
-    "$ps" -NoProfile -Command \
-      "Expand-Archive -LiteralPath '$zip_win' -DestinationPath '$dest_win' -Force"
-  else
-    local python_bin
-    python_bin="$(command -v python3 || command -v python || true)"
-    if [[ -z "$python_bin" ]]; then
-      echo "Need unzip, tar, powershell, or python to extract wintun.dll" >&2
-      exit 1
-    fi
-    local zip_win dest_win out_win
-    zip_win="$(to_native "$TMP/wintun.zip")"
-    dest_win="$(to_native "$extract_dir")"
-    out_win="$(to_native "$OUT/wintun.dll")"
-    "$python_bin" - <<PY
-import zipfile
-from pathlib import Path
-z = zipfile.ZipFile(r"""$zip_win""")
-src = r"""$member"""
-dest_root = Path(r"""$dest_win""")
-dest_root.mkdir(parents=True, exist_ok=True)
-z.extract(src, dest_root)
-out = Path(r"""$out_win""")
-out.parent.mkdir(parents=True, exist_ok=True)
-out.write_bytes((dest_root / src).read_bytes())
-print("wintun.dll ready", out, out.stat().st_size)
-PY
-    return 0
-  fi
-
-  local src_dll="$extract_dir/$member"
+  local src_dll="$extract_dir/wintun/bin/amd64/wintun.dll"
   if [[ ! -f "$src_dll" ]]; then
-    src_dll="$(find "$extract_dir" -name 'wintun.dll' | head -n 1 || true)"
+    src_dll="$(find "$extract_dir" -path '*/amd64/wintun.dll' | head -n 1 || true)"
   fi
   if [[ -z "${src_dll:-}" || ! -f "$src_dll" ]]; then
-    echo "wintun.dll not found after extract under $extract_dir" >&2
+    echo "amd64 wintun.dll not found after extract" >&2
     exit 1
   fi
   cp -f "$src_dll" "$OUT/wintun.dll"
-  echo "wintun.dll ready $(wc -c <"$OUT/wintun.dll") bytes"
+  echo "wintun.dll verified ($(wc -c <"$OUT/wintun.dll" | tr -d '[:space:]') bytes)"
 }
 
 build_kernel() {
   if ! command -v go >/dev/null 2>&1; then
-    echo "go is required to build the open-source kernel" >&2
+    echo "go toolchain is required to compile the open-source kernel" >&2
     exit 1
   fi
 
+  local host_os host_arch
+  host_os="$(go env GOHOSTOS)"
+  host_arch="$(go env GOHOSTARCH)"
+
   local src="$TMP/tailscale"
-  echo "Building from source: tailscale v${VER}"
-  if [[ ! -d "$src/.git" ]]; then
-    git clone --depth 1 --branch "v${VER}" https://github.com/tailscale/tailscale.git "$src"
-  fi
+  echo "Cloning upstream tailscale/tailscale v${VER} (shallow depth=1)"
+  git clone --depth 1 --branch "v${VER}" https://github.com/tailscale/tailscale.git "$src"
 
   pushd "$src" >/dev/null
-  export CGO_ENABLED=0
-  export GOOS=windows
-  export GOARCH=amd64
-
   local v_long="${VER}-tailcn"
   local v_short="${VER}"
   local v_git=""
@@ -295,7 +275,7 @@ build_kernel() {
 
   if [[ -f ./cmd/mkversion/mkversion.go ]]; then
     local mk_out
-    mk_out="$(GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" go run ./cmd/mkversion 2>/dev/null || true)"
+    mk_out="$(CGO_ENABLED=0 GOOS="$host_os" GOARCH="$host_arch" go run ./cmd/mkversion 2>/dev/null || true)"
     if [[ -n "$mk_out" ]]; then
       eval "$mk_out" || true
       v_long="${VERSION_LONG:-$v_long}"
@@ -309,10 +289,23 @@ build_kernel() {
     ldflags="${ldflags} -X tailscale.com/version.gitCommitStamp=${v_git}"
   fi
 
-  echo "Compiling tailscale.exe & tailscaled.exe (version=${v_long})"
-  go build -trimpath -tags ts_include_cli -ldflags "$ldflags" -o "$OUT/tailscale.exe" ./cmd/tailscale || \
-    go build -trimpath -ldflags "$ldflags" -o "$OUT/tailscale.exe" ./cmd/tailscale
-  go build -trimpath -ldflags "$ldflags" -o "$OUT/tailscaled.exe" ./cmd/tailscaled
+  echo "Cross-compiling tailscale.exe & tailscaled.exe in parallel (GOOS=windows GOARCH=amd64 version=${v_long})"
+  CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go mod download
+
+  (
+    CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
+      go build -trimpath -tags ts_include_cli -ldflags "$ldflags" -o "$OUT/tailscale.exe" ./cmd/tailscale || \
+    CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
+      go build -trimpath -ldflags "$ldflags" -o "$OUT/tailscale.exe" ./cmd/tailscale
+  ) &
+  local pid_cli=$!
+
+  CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
+    go build -trimpath -ldflags "$ldflags" -o "$OUT/tailscaled.exe" ./cmd/tailscaled &
+  local pid_daemon=$!
+
+  wait "$pid_cli"
+  wait "$pid_daemon"
 
   if [[ -f ./LICENSE ]]; then
     cp -f ./LICENSE "$OUT/LICENSE-TAILSCALE.txt"
@@ -328,12 +321,11 @@ build_kernel() {
 if download_kernel_release; then
   write_ci_output action download
   ls -la "$OUT"
-  echo "Kernel prepare done (download)."
   exit 0
 fi
 
 if [[ "$SKIP_BUILD" == "1" ]]; then
-  echo "No reusable kernel for v${VER}; compile required (SKIP_BUILD=1)" >&2
+  echo "Kernel v${VER} not yet cached in GitHub Release ${KERNEL_TAG}; compile required."
   write_ci_output action need_build
   exit 2
 fi
@@ -341,15 +333,10 @@ fi
 build_kernel
 
 if ! kernel_ready; then
-  echo "Built kernel failed sanity check" >&2
-  for f in tailscale.exe tailscaled.exe wintun.dll; do
-    if [[ ! -s "$OUT/$f" ]]; then
-      echo "missing or empty: $OUT/$f" >&2
-    fi
-  done
+  echo "Built kernel failed MZ PE / version sanity check" >&2
   exit 1
 fi
 
 write_ci_output action build
 ls -la "$OUT"
-echo "Kernel prepare done (built). Publish ${KERNEL_TAG}/${KERNEL_ASSET} so future CI skips compile."
+echo "Kernel v${VER} build complete."

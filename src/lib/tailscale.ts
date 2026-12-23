@@ -1,10 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   BoolPrefFlag,
+  BuildMetadataView,
   DoctorReportView,
   DriveMountsOverview,
   DriveShareView,
   EndpointProbeView,
+  GithubReleaseView,
   IpForwardHint,
   KernelInfo,
   LocalPortInfo,
@@ -145,6 +147,11 @@ export const tsApi = {
   quickConnect: (kind: QuickConnectKind, target: string) =>
     invokeTs<string>("ts_quick_connect", { kind, target }),
   doctorRun: () => invokeTs<DoctorReportView>("ts_doctor_run"),
+  buildMetadata: () => invokeTs<BuildMetadataView>("ts_build_metadata"),
+  checkGithubRelease: (repo?: string) =>
+    invokeTs<GithubReleaseView>("ts_check_github_release", {
+      repo: repo?.trim() || null,
+    }),
   setShortcutEnabled: (enabled: boolean) =>
     invokeTs<boolean>("ts_set_shortcut_enabled", { enabled }),
   isShortcutEnabled: () => invokeTs<boolean>("ts_is_shortcut_enabled"),
