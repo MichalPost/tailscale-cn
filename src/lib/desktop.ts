@@ -5,17 +5,33 @@ import {
   sendNotification,
 } from "@tauri-apps/plugin-notification";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { load } from "@tauri-apps/plugin-store";
 import { check } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
+import { isTauriRuntime } from "@/lib/tailscale";
 
 const STORE = "tailcn-settings.json";
 
 async function settings() {
+  if (!isTauriRuntime()) return null;
   return load(STORE, { defaults: {}, autoSave: true });
 }
 
+export async function safeOpenUrl(url: string): Promise<void> {
+  const trimmed = url.trim();
+  if (!/^https?:\/\//i.test(trimmed)) {
+    throw new Error("仅允许打开 http:// 或 https:// 网页链接");
+  }
+  if (!isTauriRuntime()) {
+    window.open(trimmed, "_blank", "noopener,noreferrer");
+    return;
+  }
+  await openUrl(trimmed);
+}
+
 export async function getAutostart(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
   try {
     return await isEnabled();
   } catch {
@@ -24,30 +40,50 @@ export async function getAutostart(): Promise<boolean> {
 }
 
 export async function setAutostart(on: boolean): Promise<void> {
+  if (!isTauriRuntime()) return;
   if (on) await enable();
   else await disable();
   const s = await settings();
-  await s.set("autostart", on);
+  await s?.set("autostart", on);
 }
 
 export async function getNotifyEnabled(): Promise<boolean> {
-  const s = await settings();
-  return (await s.get<boolean>("notify")) ?? true;
+  try {
+    const s = await settings();
+    if (!s) return false;
+    return (await s.get<boolean>("notify")) ?? true;
+  } catch {
+    return false;
+  }
 }
 
 export async function setNotifyEnabled(on: boolean): Promise<void> {
   const s = await settings();
+  if (!s) return;
   await s.set("notify", on);
+  if (on && isTauriRuntime()) {
+    try {
+      const granted = await isPermissionGranted();
+      if (!granted) await requestPermission();
+    } catch {
+      /* ignore permission prompt error */
+    }
+  }
 }
 
-/** Friendly names for Serve mappings (Tailscale has no name field). */
 export async function getServeNames(): Promise<Record<string, string>> {
-  const s = await settings();
-  return (await s.get<Record<string, string>>("serveNames")) ?? {};
+  try {
+    const s = await settings();
+    if (!s) return {};
+    return (await s.get<Record<string, string>>("serveNames")) ?? {};
+  } catch {
+    return {};
+  }
 }
 
 export async function setServeName(id: string, name: string): Promise<void> {
   const s = await settings();
+  if (!s) return;
   const map = (await s.get<Record<string, string>>("serveNames")) ?? {};
   const n = name.trim();
   if (n) map[id] = n;
@@ -55,19 +91,27 @@ export async function setServeName(id: string, name: string): Promise<void> {
   await s.set("serveNames", map);
 }
 
-export async function notify(title: string, body: string) {
-  if (!(await getNotifyEnabled())) return;
-  let granted = await isPermissionGranted();
-  if (!granted) {
-    const p = await requestPermission();
-    granted = p === "granted";
-  }
-  if (granted) {
-    sendNotification({ title, body });
+export async function notify(title: string, body: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    if (!(await getNotifyEnabled())) return;
+    let granted = await isPermissionGranted();
+    if (!granted) {
+      const p = await requestPermission();
+      granted = p === "granted";
+    }
+    if (granted) {
+      sendNotification({ title, body });
+    }
+  } catch {
+    /* silent fallback */
   }
 }
 
 export async function pickFiles(): Promise<string[]> {
+  if (!isTauriRuntime()) {
+    throw new Error("文件选择器仅在桌面客户端窗口可用");
+  }
   const selected = await open({
     multiple: true,
     directory: false,
@@ -78,6 +122,9 @@ export async function pickFiles(): Promise<string[]> {
 }
 
 export async function pickDirectory(title = "选择文件夹"): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    throw new Error("目录选择器仅在桌面客户端窗口可用");
+  }
   const selected = await open({
     directory: true,
     multiple: false,
@@ -87,29 +134,44 @@ export async function pickDirectory(title = "选择文件夹"): Promise<string |
   return selected;
 }
 
-/** LocalSend-style: pick a folder to send (Taildrop accepts directory paths). */
 export async function pickSendFolder(): Promise<string | null> {
-  return pickDirectory("选择要发送的文件夹");
+  return pickDirectory("选择要发送的文件夹（将自动打包为 .zip 传输）");
 }
 
-export function pathBaseName(p: string) {
-  const norm = p.replace(/\\/g, "/");
+export function pathBaseName(p: string): string {
+  const norm = p.replace(/\\/g, "/").replace(/\/+$/, "");
   const i = norm.lastIndexOf("/");
   return i >= 0 ? norm.slice(i + 1) : norm;
 }
 
 export async function pickSavePath(defaultPath?: string): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
   return save({ defaultPath, title: "保存到" });
 }
 
-export async function checkForUpdate(): Promise<string> {
-  try {
-    const update = await check();
-    if (!update) return "当前已是最新版本";
-    await update.downloadAndInstall();
-    await relaunch();
-    return `已更新到 ${update.version}，正在重启…`;
-  } catch (e) {
-    return e instanceof Error ? e.message : String(e);
+export interface UpdateCheckResult {
+  available: boolean;
+  version?: string;
+  notes?: string;
+  install?: () => Promise<void>;
+}
+
+/** 先检查更新并返回元信息，由用户点击确认后再下载重启（绝不静默强行重启）。 */
+export async function probeUpdate(): Promise<UpdateCheckResult> {
+  if (!isTauriRuntime()) {
+    throw new Error("检查安装包更新仅在桌面客户端内可用");
   }
+  const update = await check();
+  if (!update) {
+    return { available: false };
+  }
+  return {
+    available: true,
+    version: update.version,
+    notes: update.body || undefined,
+    install: async () => {
+      await update.downloadAndInstall();
+      await relaunch();
+    },
+  };
 }

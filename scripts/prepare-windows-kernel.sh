@@ -4,14 +4,14 @@
 # Resolution order (only rebuild when the pinned official version changes):
 #   1. Local files already match TAILSCALE_VERSION
 #   2. Download versioned zip from GitHub Release tag oss-kernel-v$VER
-#   3. Build from source (requires Go) — CI then publishes the zip for next runs
+#   3. Build from source (requires Go 1.27+) — CI then publishes the zip for next runs
 #
-# On non-Windows hosts, writes tiny placeholders so Tauri resource paths resolve.
+# On non-Windows hosts, writes resource placeholders so Tauri resource paths resolve.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/src-tauri/resources/kernel"
-VER="${TAILSCALE_VERSION:-1.104.5}"
+VER="${TAILSCALE_VERSION:-1.106.7}"
 WINTUN_VER="${WINTUN_VERSION:-0.14.1}"
 WINTUN_URL="https://www.wintun.net/builds/wintun-${WINTUN_VER}.zip"
 WINTUN_SHA="07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51"
@@ -38,6 +38,70 @@ write_ci_output() {
   fi
 }
 
+verify_sha256() {
+  local file="$1"
+  local expected="$2"
+  if command -v sha256sum >/dev/null 2>&1; then
+    echo "${expected}  ${file}" | sha256sum -c -
+    return 0
+  fi
+  if command -v shasum >/dev/null 2>&1; then
+    echo "${expected}  ${file}" | shasum -a 256 -c -
+    return 0
+  fi
+  local ps
+  ps="$(command -v powershell.exe || command -v powershell || true)"
+  if [[ -n "$ps" ]]; then
+    local f_win actual
+    f_win="$(to_native "$file")"
+    actual="$("$ps" -NoProfile -Command "(Get-FileHash -LiteralPath '$f_win' -Algorithm SHA256).Hash.ToLower()" | tr -d '[:space:]')"
+    if [[ "$actual" != "${expected,,}" ]]; then
+      echo "SHA256 mismatch for $file: expected $expected, got $actual" >&2
+      return 1
+    fi
+    return 0
+  fi
+  local py
+  py="$(command -v python3 || command -v python || true)"
+  if [[ -n "$py" ]]; then
+    "$py" - "$file" "$expected" <<'PY'
+import hashlib, sys
+h = hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest().lower()
+if h != sys.argv[2].lower():
+    sys.exit(f"SHA256 mismatch: expected {sys.argv[2]}, got {h}")
+PY
+    return 0
+  fi
+  echo "No SHA256 verification tool available (need sha256sum, shasum, powershell, or python)" >&2
+  return 1
+}
+
+write_bsd_license_notice() {
+  cat >"$OUT/LICENSE-TAILSCALE.txt" <<'EOF'
+BSD 3-Clause License — Tailscale Open Source Components
+
+Copyright (c) Tailscale Inc & AUTHORS
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED.
+EOF
+}
+
 kernel_ready() {
   [[ -s "$OUT/tailscale.exe" && -s "$OUT/tailscaled.exe" && -s "$OUT/wintun.dll" && -f "$OUT/VERSION.txt" ]] \
     && [[ "$(tr -d '[:space:]' <"$OUT/VERSION.txt")" == "$VER" ]]
@@ -59,6 +123,7 @@ if [[ "$is_windows" != "1" && "${FORCE_WINDOWS_KERNEL:-}" != "1" ]]; then
   printf 'placeholder' >"$OUT/tailscaled.exe"
   printf 'placeholder' >"$OUT/wintun.dll"
   echo "$VER" >"$OUT/VERSION.txt"
+  write_bsd_license_notice
   write_ci_output action placeholder
   exit 0
 fi
@@ -66,6 +131,7 @@ fi
 echo "Preparing Tailscale OSS kernel v${VER} → $OUT"
 
 if kernel_ready; then
+  [[ -f "$OUT/LICENSE-TAILSCALE.txt" ]] || write_bsd_license_notice
   echo "Kernel v${VER} already present — skip clone/build"
   write_ci_output action local
   exit 0
@@ -82,13 +148,11 @@ download_kernel_release() {
   echo "Trying persistent kernel release: $url"
 
   if command -v gh >/dev/null 2>&1; then
-    if gh release download "$KERNEL_TAG" \
+    if ! gh release download "$KERNEL_TAG" \
       --repo "$REPO" \
       --pattern "$KERNEL_ASSET" \
       --dir "$TMP" \
       --clobber 2>/dev/null; then
-      :
-    else
       return 1
     fi
   else
@@ -124,6 +188,14 @@ download_kernel_release() {
     cp -f "$src" "$OUT/$f"
   done
 
+  local lic
+  lic="$(find "$extract" -name "LICENSE-TAILSCALE.txt" | head -n 1 || true)"
+  if [[ -n "$lic" && -f "$lic" ]]; then
+    cp -f "$lic" "$OUT/LICENSE-TAILSCALE.txt"
+  else
+    write_bsd_license_notice
+  fi
+
   if ! kernel_ready; then
     echo "Downloaded kernel failed version/sanity check" >&2
     return 1
@@ -135,24 +207,17 @@ download_kernel_release() {
 fetch_wintun() {
   echo "Downloading wintun ${WINTUN_VER}"
   curl -fsSL "$WINTUN_URL" -o "$TMP/wintun.zip"
-  if command -v sha256sum >/dev/null 2>&1; then
-    echo "${WINTUN_SHA}  $TMP/wintun.zip" | sha256sum -c -
-  elif command -v shasum >/dev/null 2>&1; then
-    echo "${WINTUN_SHA}  $TMP/wintun.zip" | shasum -a 256 -c -
-  fi
+  verify_sha256 "$TMP/wintun.zip" "$WINTUN_SHA"
 
   local member="wintun/bin/amd64/wintun.dll"
   local extract_dir="$TMP/wintun-extract"
   rm -rf "$extract_dir"
   mkdir -p "$extract_dir"
 
-  local extracted=0
   if command -v unzip >/dev/null 2>&1; then
     unzip -o "$TMP/wintun.zip" "$member" -d "$extract_dir"
-    extracted=1
   elif command -v tar >/dev/null 2>&1 && tar -tf "$TMP/wintun.zip" >/dev/null 2>&1; then
     tar -xf "$TMP/wintun.zip" -C "$extract_dir" "$member"
-    extracted=1
   elif command -v powershell.exe >/dev/null 2>&1 || command -v powershell >/dev/null 2>&1; then
     local ps zip_win dest_win
     ps="$(command -v powershell.exe || command -v powershell)"
@@ -160,7 +225,6 @@ fetch_wintun() {
     dest_win="$(to_native "$extract_dir")"
     "$ps" -NoProfile -Command \
       "Expand-Archive -LiteralPath '$zip_win' -DestinationPath '$dest_win' -Force"
-    extracted=1
   else
     local python_bin
     python_bin="$(command -v python3 || command -v python || true)"
@@ -194,7 +258,6 @@ PY
   fi
   if [[ -z "${src_dll:-}" || ! -f "$src_dll" ]]; then
     echo "wintun.dll not found after extract under $extract_dir" >&2
-    find "$extract_dir" -type f 2>/dev/null | head -50 >&2 || true
     exit 1
   fi
   cp -f "$src_dll" "$OUT/wintun.dll"
@@ -215,12 +278,42 @@ build_kernel() {
 
   pushd "$src" >/dev/null
   export CGO_ENABLED=0
-  if [[ -x ./build_dist.sh ]]; then
-    ./build_dist.sh -o "$OUT/tailscale.exe" tailscale.com/cmd/tailscale
-    ./build_dist.sh -o "$OUT/tailscaled.exe" tailscale.com/cmd/tailscaled
+  export GOOS=windows
+  export GOARCH=amd64
+
+  local v_long="${VER}-tailcn"
+  local v_short="${VER}"
+  local v_git=""
+  v_git="$(git rev-parse HEAD 2>/dev/null || true)"
+  if [[ -n "$v_git" ]]; then
+    v_long="${VER}-t${v_git:0:9}"
+  fi
+
+  if [[ -f ./cmd/mkversion/mkversion.go ]]; then
+    local mk_out
+    mk_out="$(GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" go run ./cmd/mkversion 2>/dev/null || true)"
+    if [[ -n "$mk_out" ]]; then
+      eval "$mk_out" || true
+      v_long="${VERSION_LONG:-$v_long}"
+      v_short="${VERSION_SHORT:-$v_short}"
+      v_git="${VERSION_GIT_HASH:-$v_git}"
+    fi
+  fi
+
+  local ldflags="-s -w -X tailscale.com/version.longStamp=${v_long} -X tailscale.com/version.shortStamp=${v_short}"
+  if [[ -n "$v_git" ]]; then
+    ldflags="${ldflags} -X tailscale.com/version.gitCommitStamp=${v_git}"
+  fi
+
+  echo "Compiling tailscale.exe & tailscaled.exe (version=${v_long})"
+  go build -trimpath -tags ts_include_cli -ldflags "$ldflags" -o "$OUT/tailscale.exe" ./cmd/tailscale || \
+    go build -trimpath -ldflags "$ldflags" -o "$OUT/tailscale.exe" ./cmd/tailscale
+  go build -trimpath -ldflags "$ldflags" -o "$OUT/tailscaled.exe" ./cmd/tailscaled
+
+  if [[ -f ./LICENSE ]]; then
+    cp -f ./LICENSE "$OUT/LICENSE-TAILSCALE.txt"
   else
-    go build -o "$OUT/tailscale.exe" ./cmd/tailscale
-    go build -o "$OUT/tailscaled.exe" ./cmd/tailscaled
+    write_bsd_license_notice
   fi
   popd >/dev/null
 

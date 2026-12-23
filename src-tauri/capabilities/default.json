@@ -21,9 +21,6 @@
     "store:default",
     "process:default",
     "updater:default",
-    "global-shortcut:allow-is-registered",
-    "global-shortcut:allow-register",
-    "global-shortcut:allow-unregister",
     "window-state:default"
   ]
 }

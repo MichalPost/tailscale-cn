@@ -1,4 +1,4 @@
-/** Tailscale 策略文件（HuJSON）解析与中文标签 */
+/** Tailscale 访问控制策略（HuJSON）安全解析、无损字段透传与预设规则去重 */
 
 export type AclGrant = {
   src: string[];
@@ -6,7 +6,9 @@ export type AclGrant = {
   ip?: string[];
   via?: string[];
   srcPosture?: string[];
+  dstPosture?: string[];
   app?: Record<string, unknown>;
+  [key: string]: unknown;
 };
 
 export type AclRule = {
@@ -14,6 +16,8 @@ export type AclRule = {
   src: string[];
   dst: string[];
   proto?: string;
+  srcPosture?: string[];
+  [key: string]: unknown;
 };
 
 export type AclSsh = {
@@ -23,12 +27,15 @@ export type AclSsh = {
   users: string[];
   checkPeriod?: string;
   recorder?: string[];
+  enforceRecorder?: boolean;
+  [key: string]: unknown;
 };
 
 export type AclAutoApprovers = {
   routes?: Record<string, string[]>;
   exitNode?: string[];
   appConnector?: string[] | Record<string, string[]>;
+  [key: string]: unknown;
 };
 
 export type AclPolicy = {
@@ -44,15 +51,39 @@ export type AclPolicy = {
   sshTests?: unknown[];
   nodeAttrs?: unknown[];
   postures?: Record<string, string[]>;
-  /** 未识别的顶层字段原样保留 */
   [key: string]: unknown;
 };
 
 export type ParseResult =
-  | { ok: true; policy: AclPolicy; warnings: string[] }
+  | { ok: true; policy: AclPolicy; warnings: string[]; hasComments: boolean }
   | { ok: false; error: string };
 
-/** 去掉 HuJSON 注释，尽量保留字符串内容 */
+export function hasHujsonComments(input: string): boolean {
+  let i = 0;
+  let inStr = false;
+  let escape = false;
+  while (i < input.length) {
+    const c = input[i]!;
+    const n = input[i + 1];
+    if (inStr) {
+      if (escape) escape = false;
+      else if (c === "\\") escape = true;
+      else if (c === '"') inStr = false;
+      i += 1;
+      continue;
+    }
+    if (c === '"') {
+      inStr = true;
+      i += 1;
+      continue;
+    }
+    if (c === "/" && (n === "/" || n === "*")) return true;
+    i += 1;
+  }
+  return false;
+}
+
+/** 去掉 HuJSON 注释，保留字符串内容，块注释替换为空格防止 token 粘连，未闭合块注释明确报错 */
 export function stripHujsonComments(input: string): string {
   let out = "";
   let i = 0;
@@ -82,10 +113,19 @@ export function stripHujsonComments(input: string): string {
     }
     if (c === "/" && n === "*") {
       i += 2;
-      while (i + 1 < input.length && !(input[i] === "*" && input[i + 1] === "/")) {
+      let closed = false;
+      while (i + 1 < input.length) {
+        if (input[i] === "*" && input[i + 1] === "/") {
+          closed = true;
+          i += 2;
+          break;
+        }
         i += 1;
       }
-      i += 2;
+      if (!closed) {
+        throw new Error("HuJSON 包含未闭合的多行块注释 /* ... */");
+      }
+      out += " ";
       continue;
     }
     out += c;
@@ -94,7 +134,6 @@ export function stripHujsonComments(input: string): string {
   return out;
 }
 
-/** 去掉对象/数组中的尾逗号（HuJSON 允许，标准 JSON 不允许） */
 export function stripTrailingCommas(input: string): string {
   let out = "";
   let i = 0;
@@ -137,23 +176,29 @@ export function hujsonToJson(text: string): string {
 export function parseAclPolicy(text: string): ParseResult {
   const raw = text.trim();
   if (!raw) {
-    return { ok: true, policy: defaultPolicy(), warnings: ["策略为空，已使用空白模板"] };
+    return {
+      ok: true,
+      policy: defaultPolicy(),
+      warnings: ["当前策略为空，已预填安全默认模板"],
+      hasComments: false,
+    };
   }
-  const stripped = hujsonToJson(raw);
   try {
+    const hasComments = hasHujsonComments(raw);
+    const stripped = hujsonToJson(raw);
     const policy = JSON.parse(stripped) as AclPolicy;
     if (!policy || typeof policy !== "object" || Array.isArray(policy)) {
-      return { ok: false, error: "策略根节点必须是对象" };
+      return { ok: false, error: "策略根节点必须是 JSON 对象" };
     }
     const warnings: string[] = [];
     if (!policy.grants?.length && !policy.acls?.length) {
-      warnings.push("尚未配置任何访问授权（grants / acls）");
+      warnings.push("当前尚未配置任何访问授权（grants / acls），节点间流量将被默认拒绝");
     }
-    return { ok: true, policy: normalizePolicy(policy), warnings };
+    return { ok: true, policy: normalizePolicy(policy), warnings, hasComments };
   } catch (e) {
     return {
       ok: false,
-      error: e instanceof Error ? e.message : "无法解析策略 JSON",
+      error: e instanceof Error ? e.message : "无法解析策略 HuJSON",
     };
   }
 }
@@ -179,68 +224,87 @@ export function defaultPolicy(): AclPolicy {
 
 function asStringList(v: unknown): string[] {
   if (!Array.isArray(v)) return [];
-  return v.map((x) => String(x)).filter(Boolean);
+  return v
+    .filter((x): x is string | number => typeof x === "string" || typeof x === "number")
+    .map((x) => String(x).trim())
+    .filter(Boolean);
 }
 
+/** 规范化并无损保留规则级扩展字段（如 dstPosture、via、app、enforceRecorder 等） */
 function normalizePolicy(p: AclPolicy): AclPolicy {
   const grants = Array.isArray(p.grants)
-    ? p.grants.map((g) => ({
-        src: asStringList(g?.src),
-        dst: asStringList(g?.dst),
-        ip: g?.ip ? asStringList(g.ip) : undefined,
-        via: g?.via ? asStringList(g.via) : undefined,
-        srcPosture: g?.srcPosture ? asStringList(g.srcPosture) : undefined,
-        app: g?.app && typeof g.app === "object" ? g.app : undefined,
-      }))
+    ? p.grants.map((g) => {
+        const ipList = g?.ip ? asStringList(g.ip) : undefined;
+        const next: AclGrant = {
+          ...g,
+          src: asStringList(g?.src),
+          dst: asStringList(g?.dst),
+        };
+        if (ipList && ipList.length > 0) next.ip = ipList;
+        else if (!g?.app) next.ip = ipList;
+        else delete next.ip;
+        if (g?.via) next.via = asStringList(g.via);
+        if (g?.srcPosture) next.srcPosture = asStringList(g.srcPosture);
+        return next;
+      })
     : p.grants;
+
   const acls = Array.isArray(p.acls)
     ? p.acls.map((a) => ({
+        ...a,
         action: String(a?.action || "accept"),
         src: asStringList(a?.src),
         dst: asStringList(a?.dst),
-        proto: a?.proto ? String(a.proto) : undefined,
+        ...(a?.proto ? { proto: String(a.proto) } : {}),
       }))
     : p.acls;
+
   const ssh = Array.isArray(p.ssh)
     ? p.ssh.map((s) => ({
+        ...s,
         action: String(s?.action || "accept"),
         src: asStringList(s?.src),
         dst: asStringList(s?.dst),
         users: asStringList(s?.users),
-        checkPeriod: s?.checkPeriod ? String(s.checkPeriod) : undefined,
-        recorder: s?.recorder ? asStringList(s.recorder) : undefined,
+        ...(s?.checkPeriod ? { checkPeriod: String(s.checkPeriod) } : {}),
+        ...(s?.recorder ? { recorder: asStringList(s.recorder) } : {}),
       }))
     : p.ssh;
+
   return { ...p, grants, acls, ssh };
 }
 
-/** 常用目标 / 来源提示（中文说明） */
 export const TARGET_HINTS: Array<{ value: string; label: string }> = [
   { value: "autogroup:member", label: "全部成员" },
   { value: "autogroup:admin", label: "管理员" },
-  { value: "autogroup:self", label: "用户自己的设备" },
-  { value: "autogroup:shared", label: "被分享到本网的外部用户" },
-  { value: "*", label: "任意（需谨慎）" },
-  { value: "tag:", label: "标签（tag:名称）" },
-  { value: "group:", label: "用户组（group:名称）" },
+  { value: "autogroup:self", label: "本人名下设备" },
+  { value: "autogroup:shared", label: "共享接入（外部设备）" },
+  { value: "*", label: "任意目标 (*)" },
+  { value: "tag:", label: "标签 (tag:...)" },
+  { value: "group:", label: "用户组 (group:...)" },
 ];
 
 export const PORT_HINTS: Array<{ value: string; label: string }> = [
-  { value: "*", label: "全部端口 / 协议" },
+  { value: "*", label: "全部端口" },
   { value: "tcp:22", label: "SSH (22)" },
   { value: "tcp:443", label: "HTTPS (443)" },
   { value: "tcp:80", label: "HTTP (80)" },
-  { value: "tcp:3389", label: "远程桌面 (3389)" },
-  { value: "udp:41641", label: "Tailscale 端口" },
+  { value: "tcp:3389", label: "RDP 远程桌面 (3389)" },
+  { value: "tcp:445", label: "SMB 共享 (445)" },
 ];
 
 export function targetHintLabel(v: string): string {
   const exact = TARGET_HINTS.find((h) => h.value === v);
   if (exact) return exact.label;
   if (v.startsWith("tag:")) return `标签 ${v.slice(4)}`;
-  if (v.startsWith("group:")) return `组 ${v.slice(6)}`;
-  if (v.includes("@")) return "用户邮箱";
+  if (v.startsWith("group:")) return `用户组 ${v.slice(6)}`;
+  if (v.includes("@")) return "成员邮箱";
   return v;
+}
+
+function hasSameGrant(list: AclGrant[], cand: AclGrant): boolean {
+  const sig = JSON.stringify([cand.src, cand.dst, cand.ip || []]);
+  return list.some((g) => JSON.stringify([g.src, g.dst, g.ip || []]) === sig);
 }
 
 export const PRESETS: Array<{
@@ -251,55 +315,64 @@ export const PRESETS: Array<{
 }> = [
   {
     id: "members-open",
-    title: "成员互通",
-    desc: "组网内所有成员可互相访问全部端口",
-    apply: (p) => ({
-      ...p,
-      grants: [
-        ...(p.grants || []),
-        { src: ["autogroup:member"], dst: ["autogroup:member"], ip: ["*"] },
-      ],
-    }),
+    title: "成员全互通",
+    desc: "组网内所有正式成员可互相访问全部端口",
+    apply: (p) => {
+      const cur = p.grants || [];
+      const rule: AclGrant = {
+        src: ["autogroup:member"],
+        dst: ["autogroup:member"],
+        ip: ["*"],
+      };
+      return hasSameGrant(cur, rule) ? p : { ...p, grants: [...cur, rule] };
+    },
   },
   {
     id: "own-devices",
-    title: "只访自己的设备",
-    desc: "成员只能访问自己名下的设备",
-    apply: (p) => ({
-      ...p,
-      grants: [
-        ...(p.grants || []),
-        { src: ["autogroup:member"], dst: ["autogroup:self"], ip: ["*"] },
-      ],
-    }),
+    title: "仅访本人设备",
+    desc: "每位成员只能访问自己账号名下的设备",
+    apply: (p) => {
+      const cur = p.grants || [];
+      const rule: AclGrant = {
+        src: ["autogroup:member"],
+        dst: ["autogroup:self"],
+        ip: ["*"],
+      };
+      return hasSameGrant(cur, rule) ? p : { ...p, grants: [...cur, rule] };
+    },
   },
   {
     id: "ssh-servers",
-    title: "成员 SSH 到服务器标签",
-    desc: "成员可用 Tailscale SSH 登录 tag:server（需另有网络放行）",
-    apply: (p) => ({
-      ...p,
-      grants: [
-        ...(p.grants || []),
-        {
-          src: ["autogroup:member"],
-          dst: ["tag:server"],
-          ip: ["tcp:22"],
+    title: "成员 SSH 登录服务器标签",
+    desc: "放行成员通过 tcp:22 与 Tailscale SSH 访问 tag:server",
+    apply: (p) => {
+      const curGrants = p.grants || [];
+      const gRule: AclGrant = {
+        src: ["autogroup:member"],
+        dst: ["tag:server"],
+        ip: ["tcp:22"],
+      };
+      const curSsh = p.ssh || [];
+      const sRule: AclSsh = {
+        action: "accept",
+        src: ["autogroup:member"],
+        dst: ["tag:server"],
+        users: ["autogroup:nonroot", "root"],
+      };
+      const hasSsh = curSsh.some(
+        (s) =>
+          JSON.stringify([s.action, s.src, s.dst, s.users]) ===
+          JSON.stringify([sRule.action, sRule.src, sRule.dst, sRule.users]),
+      );
+      return {
+        ...p,
+        grants: hasSameGrant(curGrants, gRule) ? curGrants : [...curGrants, gRule],
+        ssh: hasSsh ? curSsh : [...curSsh, sRule],
+        tagOwners: {
+          ...(p.tagOwners || {}),
+          "tag:server": p.tagOwners?.["tag:server"] || ["autogroup:admin"],
         },
-      ],
-      ssh: [
-        ...(p.ssh || []),
-        {
-          action: "accept",
-          src: ["autogroup:member"],
-          dst: ["tag:server"],
-          users: ["autogroup:nonroot", "root"],
-        },
-      ],
-      tagOwners: {
-        ...(p.tagOwners || {}),
-        "tag:server": p.tagOwners?.["tag:server"] || ["autogroup:admin"],
-      },
-    }),
+      };
+    },
   },
 ];

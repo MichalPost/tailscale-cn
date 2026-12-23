@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2, X } from "lucide-react";
+import { InlineConfirmButton } from "@/components/console/InlineConfirmButton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -44,36 +45,36 @@ export function ChipInput({
     onChange([...values, v]);
     setDraft("");
   };
+
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap gap-1.5">
         {values.length === 0 ? (
-          <span className="text-[11px] text-muted-foreground">未填写</span>
+          <span className="text-xs text-muted-foreground">尚未填写条目</span>
         ) : (
           values.map((v) => (
-            <Badge key={v} variant="secondary" className="gap-1 pr-1 font-normal">
+            <Badge key={v} variant="secondary" className="gap-1 pr-1 font-mono">
               <span title={targetHintLabel(v)}>{v}</span>
-              <Button
+              <button
                 type="button"
-                variant="ghost"
-                size="icon-xs"
-                className="size-5 text-muted-foreground"
                 disabled={disabled}
                 onClick={() => onChange(values.filter((x) => x !== v))}
                 aria-label={`移除 ${v}`}
+                className="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-background/70 hover:text-foreground disabled:pointer-events-none"
               >
-                ×
-              </Button>
+                <X className="size-3" />
+              </button>
             </Badge>
           ))
         )}
       </div>
+
       <div className="flex flex-wrap gap-2">
         <Input
-          className="max-w-xs"
+          className="max-w-xs font-mono text-xs"
           value={draft}
           disabled={disabled}
-          placeholder={placeholder || "输入后回车添加"}
+          placeholder={placeholder || "输入后按回车添加"}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
@@ -84,7 +85,7 @@ export function ChipInput({
         />
         <Button
           type="button"
-          size="sm"
+          size="xs"
           variant="outline"
           disabled={disabled || !draft.trim()}
           onClick={() => add(draft)}
@@ -92,16 +93,17 @@ export function ChipInput({
           添加
         </Button>
       </div>
+
       {hints?.length ? (
         <div className="flex flex-wrap gap-1">
           {hints.map((h) => (
             <Button
-              key={h.value + h.label}
+              key={`${h.value}:${h.label}`}
               type="button"
               variant="outline"
               size="xs"
               disabled={disabled}
-              className="h-auto border-dashed px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground"
+              className="h-6 border-dashed px-2 text-[11px] font-normal text-muted-foreground"
               title={h.value}
               onClick={() => {
                 if (h.value.endsWith(":")) {
@@ -111,7 +113,7 @@ export function ChipInput({
                 add(h.value);
               }}
             >
-              {h.label}
+              + {h.label}
             </Button>
           ))}
         </div>
@@ -139,46 +141,51 @@ export function NamedListEditor({
 }) {
   const [name, setName] = useState("");
   const entries = Object.entries(map || {});
+
   return (
     <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm">{title}</CardTitle>
+      <CardHeader>
+        <CardTitle>{title}</CardTitle>
         <CardDescription>{desc}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
         {entries.length === 0 ? (
-          <p className="text-sm text-muted-foreground">暂无</p>
+          <p className="text-xs text-muted-foreground">当前暂无条目</p>
         ) : (
           entries.map(([k, members]) => (
-            <div key={k} className="space-y-2 rounded-lg border px-3 py-2">
+            <div
+              key={k}
+              className="space-y-2 rounded-lg border border-border bg-card px-3 py-2.5"
+            >
               <div className="flex items-center justify-between gap-2">
-                <Label className="font-mono text-xs">{k}</Label>
-                <Button
-                  type="button"
-                  size="sm"
+                <Label className="font-mono text-xs font-semibold">{k}</Label>
+                <InlineConfirmButton
+                  size="xs"
                   variant="ghost"
+                  icon={<Trash2 />}
+                  label="删除"
+                  confirmLabel="确认删除"
                   disabled={disabled}
-                  onClick={() => {
+                  onConfirm={() => {
                     const next = { ...map };
                     delete next[k];
                     onChange(next);
                   }}
-                >
-                  <Trash2 className="size-3.5" />
-                </Button>
+                />
               </div>
               <ChipInput
                 values={members}
                 disabled={disabled}
-                placeholder="成员：邮箱 / 组 / 标签"
+                placeholder="成员邮箱、group:组名 或 autogroup:admin"
                 onChange={(list) => onChange({ ...map, [k]: list })}
               />
             </div>
           ))
         )}
-        <div className="flex flex-wrap gap-2">
+
+        <div className="flex flex-wrap gap-2 pt-1">
           <Input
-            className="max-w-xs font-mono"
+            className="max-w-xs font-mono text-xs"
             value={name}
             disabled={disabled}
             placeholder={keyPlaceholder}
@@ -195,8 +202,8 @@ export function NamedListEditor({
               setName("");
             }}
           >
-            <Plus className="size-3.5" />
-            新建
+            <Plus />
+            新建条目
           </Button>
         </div>
       </CardContent>
@@ -216,52 +223,54 @@ export function HostsEditor({
   const [name, setName] = useState("");
   const [addr, setAddr] = useState("");
   const entries = Object.entries(hosts || {});
+
   return (
     <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm">主机别名</CardTitle>
-        <CardDescription>给设备或网段起短名，方便在规则里引用</CardDescription>
+      <CardHeader>
+        <CardTitle>主机与网段别名 (Hosts)</CardTitle>
+        <CardDescription>为固定 IP 或 CIDR 网段定义可读别名，便于在授权规则中直接引用。</CardDescription>
       </CardHeader>
-      <CardContent className="space-y-3">
+      <CardContent className="space-y-2.5">
         {entries.length === 0 ? (
-          <p className="text-sm text-muted-foreground">暂无</p>
+          <p className="text-xs text-muted-foreground">当前暂无主机别名</p>
         ) : (
           entries.map(([k, v]) => (
             <div
               key={k}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2"
             >
-              <div>
-                <div className="font-mono text-xs font-medium">{k}</div>
+              <div className="space-y-0.5">
+                <div className="font-mono text-xs font-semibold">{k}</div>
                 <div className="font-mono text-[11px] text-muted-foreground">{v}</div>
               </div>
-              <Button
-                type="button"
-                size="sm"
+              <InlineConfirmButton
+                size="xs"
                 variant="ghost"
+                icon={<Trash2 />}
+                label="移除"
+                confirmLabel="确认移除"
                 disabled={disabled}
-                onClick={() => {
+                onConfirm={() => {
                   const next = { ...hosts };
                   delete next[k];
                   onChange(next);
                 }}
-              >
-                <Trash2 className="size-3.5" />
-              </Button>
+              />
             </div>
           ))
         )}
-        <div className="flex flex-wrap gap-2">
+
+        <div className="flex flex-wrap gap-2 pt-1">
           <Input
-            className="max-w-[140px]"
-            placeholder="名称"
+            className="max-w-40 font-mono text-xs"
+            placeholder="别名（如 prod-db）"
             value={name}
             disabled={disabled}
             onChange={(e) => setName(e.target.value)}
           />
           <Input
-            className="max-w-[200px] font-mono"
-            placeholder="IP 或网段"
+            className="max-w-52 font-mono text-xs"
+            placeholder="IP 或 CIDR（如 10.0.1.0/24）"
             value={addr}
             disabled={disabled}
             onChange={(e) => setAddr(e.target.value)}
@@ -276,8 +285,8 @@ export function HostsEditor({
               setAddr("");
             }}
           >
-            <Plus className="size-3.5" />
-            添加
+            <Plus />
+            添加别名
           </Button>
         </div>
       </CardContent>
@@ -299,40 +308,46 @@ export function GrantCard({
   disabled?: boolean;
 }) {
   return (
-    <div className="space-y-3 rounded-lg border px-3 py-3">
+    <div className="space-y-3 rounded-lg border border-border bg-card p-3.5">
       <div className="flex items-center justify-between gap-2">
-        <Badge variant="outline">授权 #{index + 1}</Badge>
-        <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={onRemove}>
-          <Trash2 className="size-3.5" />
-        </Button>
+        <Badge variant="info">访问授权 #{index + 1}</Badge>
+        <InlineConfirmButton
+          size="xs"
+          variant="ghost"
+          icon={<Trash2 />}
+          label="删除规则"
+          confirmLabel="确认删除"
+          disabled={disabled}
+          onConfirm={onRemove}
+        />
       </div>
       <div className="space-y-1.5">
-        <Label className="text-xs">谁可以发起（来源）</Label>
+        <Label className="text-xs">发起方 (src)</Label>
         <ChipInput
           values={grant.src}
           disabled={disabled}
           hints={TARGET_HINTS}
-          placeholder="如 group:工程 或 user@公司.com"
+          placeholder="如 group:dev 或 user@example.com"
           onChange={(src) => onChange({ ...grant, src })}
         />
       </div>
       <div className="space-y-1.5">
-        <Label className="text-xs">可以访问谁（目标）</Label>
+        <Label className="text-xs">目标方 (dst)</Label>
         <ChipInput
           values={grant.dst}
           disabled={disabled}
           hints={TARGET_HINTS}
-          placeholder="如 tag:服务器 或 *"
+          placeholder="如 tag:server 或 *"
           onChange={(dst) => onChange({ ...grant, dst })}
         />
       </div>
       <div className="space-y-1.5">
-        <Label className="text-xs">端口 / 协议</Label>
+        <Label className="text-xs">放行协议与端口 (ip)</Label>
         <ChipInput
           values={grant.ip || []}
           disabled={disabled}
           hints={PORT_HINTS}
-          placeholder="如 tcp:443 或 *"
+          placeholder="如 tcp:443、udp:53 或 *"
           onChange={(ip) => onChange({ ...grant, ip })}
         />
       </div>
@@ -354,18 +369,21 @@ export function AclRuleCard({
   disabled?: boolean;
 }) {
   return (
-    <div className="space-y-3 rounded-lg border px-3 py-3">
+    <div className="space-y-3 rounded-lg border border-border bg-card p-3.5">
       <div className="flex items-center justify-between gap-2">
-        <Badge variant="outline">传统规则 #{index + 1}</Badge>
-        <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={onRemove}>
-          <Trash2 className="size-3.5" />
-        </Button>
+        <Badge variant="neutral">传统 ACL #{index + 1}</Badge>
+        <InlineConfirmButton
+          size="xs"
+          variant="ghost"
+          icon={<Trash2 />}
+          label="删除"
+          confirmLabel="确认删除"
+          disabled={disabled}
+          onConfirm={onRemove}
+        />
       </div>
-      <p className="text-[11px] text-muted-foreground">
-        目标写法为「地址:端口」，例如 tag:web:443。新策略更推荐用「访问授权」。
-      </p>
       <div className="space-y-1.5">
-        <Label className="text-xs">来源</Label>
+        <Label className="text-xs">来源 (src)</Label>
         <ChipInput
           values={rule.src}
           disabled={disabled}
@@ -374,11 +392,11 @@ export function AclRuleCard({
         />
       </div>
       <div className="space-y-1.5">
-        <Label className="text-xs">目标（含端口）</Label>
+        <Label className="text-xs">目标地址:端口 (dst)</Label>
         <ChipInput
           values={rule.dst}
           disabled={disabled}
-          placeholder="如 *:22 或 tag:db:5432"
+          placeholder="如 tag:web:443 或 *:*"
           onChange={(dst) => onChange({ ...rule, dst })}
         />
       </div>
@@ -400,15 +418,21 @@ export function SshCard({
   disabled?: boolean;
 }) {
   return (
-    <div className="space-y-3 rounded-lg border px-3 py-3">
+    <div className="space-y-3 rounded-lg border border-border bg-card p-3.5">
       <div className="flex items-center justify-between gap-2">
-        <Badge variant="outline">SSH #{index + 1}</Badge>
-        <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={onRemove}>
-          <Trash2 className="size-3.5" />
-        </Button>
+        <Badge variant="info">Tailscale SSH #{index + 1}</Badge>
+        <InlineConfirmButton
+          size="xs"
+          variant="ghost"
+          icon={<Trash2 />}
+          label="删除"
+          confirmLabel="确认删除"
+          disabled={disabled}
+          onConfirm={onRemove}
+        />
       </div>
       <div className="space-y-1.5">
-        <Label className="text-xs">谁可以连</Label>
+        <Label className="text-xs">允许发起连接的身份 (src)</Label>
         <ChipInput
           values={rule.src}
           disabled={disabled}
@@ -417,7 +441,7 @@ export function SshCard({
         />
       </div>
       <div className="space-y-1.5">
-        <Label className="text-xs">连到哪些设备</Label>
+        <Label className="text-xs">目标受控主机 (dst)</Label>
         <ChipInput
           values={rule.dst}
           disabled={disabled}
@@ -426,12 +450,12 @@ export function SshCard({
         />
       </div>
       <div className="space-y-1.5">
-        <Label className="text-xs">登录系统用户</Label>
+        <Label className="text-xs">允许登录的系统账户 (users)</Label>
         <ChipInput
           values={rule.users}
           disabled={disabled}
           hints={[
-            { value: "autogroup:nonroot", label: "非 root" },
+            { value: "autogroup:nonroot", label: "所有非 root 用户" },
             { value: "root", label: "root" },
             { value: "ubuntu", label: "ubuntu" },
           ]}

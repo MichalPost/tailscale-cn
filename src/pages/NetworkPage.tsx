@@ -1,5 +1,10 @@
 import { useEffect, useState } from "react";
+import { CheckCircle2, RefreshCw, Route, Search } from "lucide-react";
 import { toast } from "sonner";
+import { ConsoleOutput } from "@/components/console/ConsoleOutput";
+import { PageContainer, PageHeader } from "@/components/console/PageHeader";
+import { SettingRow } from "@/components/console/SettingRow";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -9,16 +14,15 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { parseAndValidateCidrs } from "@/lib/segmented";
 import { tsApi, type IpForwardHint, type StatusView } from "@/lib/tailscale";
 
 const ROUTE_PRESETS = [
-  { label: "家用常见", cidr: "192.168.1.0/24" },
-  { label: "家用备选", cidr: "192.168.0.0/24" },
-  { label: "公司常见", cidr: "10.0.0.0/8" },
-  { label: "中型局域网", cidr: "172.16.0.0/12" },
+  { label: "家庭常见网段", cidr: "192.168.1.0/24" },
+  { label: "家庭备选网段", cidr: "192.168.0.0/24" },
+  { label: "办公内网 A 类", cidr: "10.0.0.0/8" },
+  { label: "办公内网 B 类", cidr: "172.16.0.0/12" },
 ];
 
 export function NetworkPage({
@@ -33,150 +37,233 @@ export function NetworkPage({
   onStringPref: (flag: string, value: string) => void;
 }) {
   const prefs = status?.prefs;
-  const [routes, setRoutes] = useState("");
+  const serverRoutes = (prefs?.advertiseRoutes || []).join(", ");
+
+  const [routes, setRoutes] = useState(serverRoutes);
+  const [routesDirty, setRoutesDirty] = useState(false);
+
   const [hint, setHint] = useState<IpForwardHint | null>(null);
+  const [checkingHint, setCheckingHint] = useState(false);
+
+  const [appcOut, setAppcOut] = useState("");
+  const [appcLoading, setAppcLoading] = useState(false);
+
   const [dnsName, setDnsName] = useState("");
+  const [dnsDirty, setDnsDirty] = useState(false);
+  const [dnsLoading, setDnsLoading] = useState(false);
   const [dnsOut, setDnsOut] = useState("");
+  const [dnsErr, setDnsErr] = useState(false);
+
+  // 仅在用户未处于编辑脏状态时同步后端路由，彻底修复 10 秒轮询清空用户草稿的严重 Bug！
+  useEffect(() => {
+    if (!routesDirty) {
+      setRoutes(serverRoutes);
+    }
+  }, [serverRoutes, routesDirty]);
 
   useEffect(() => {
-    setRoutes((prefs?.advertiseRoutes || []).join(", "));
-  }, [prefs?.advertiseRoutes]);
-
-  useEffect(() => {
-    void tsApi.ipForwardHint().then(setHint).catch(() => setHint(null));
+    void tsApi
+      .ipForwardHint()
+      .then(setHint)
+      .catch(() => setHint(null));
   }, []);
 
   useEffect(() => {
+    if (dnsDirty) return;
     if (status?.magicDnsSuffix && status.selfHost) {
       setDnsName(`${status.selfHost}.${status.magicDnsSuffix}`);
     } else if (status?.selfDns) {
       setDnsName(status.selfDns);
     }
-  }, [status?.magicDnsSuffix, status?.selfHost, status?.selfDns]);
+  }, [status?.magicDnsSuffix, status?.selfHost, status?.selfDns, dnsDirty]);
+
+  const { cidrs, invalid } = parseAndValidateCidrs(routes);
+
+  const handleSaveRoutes = () => {
+    if (invalid.length > 0) {
+      toast.error(`存在格式无效的 CIDR 网段：${invalid.join(", ")}`);
+      return;
+    }
+    onStringPref("advertise-routes", cidrs.join(","));
+    setRoutes(cidrs.join(", "));
+    setRoutesDirty(false);
+  };
+
+  const handleCheckForward = async () => {
+    setCheckingHint(true);
+    try {
+      setHint(await tsApi.ipForwardHint());
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCheckingHint(false);
+    }
+  };
+
+  const handleDnsTest = async () => {
+    const target = dnsName.trim();
+    if (!target) return;
+    setDnsLoading(true);
+    setDnsErr(false);
+    try {
+      setDnsOut(await tsApi.dnsQuery(target));
+    } catch (e) {
+      setDnsErr(true);
+      setDnsOut(e instanceof Error ? e.message : String(e));
+    } finally {
+      setDnsLoading(false);
+    }
+  };
 
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
-      <header>
-        <h1 className="text-xl font-semibold tracking-tight">网络</h1>
-        <p className="text-sm text-muted-foreground">
-          DNS、子网路由器、应用连接器，以及域名解析测试
-        </p>
-      </header>
+    <PageContainer>
+      <PageHeader
+        title="网络"
+        description="管理组网 DNS、子网路由宣告、入站连接防护（Shields Up）、应用连接器及 MagicDNS 域名解析诊断"
+      />
 
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-sm">常用开关</CardTitle>
+          <CardTitle>网络与防护开关</CardTitle>
         </CardHeader>
         <CardContent className="space-y-2">
-          <Row
-            label="使用组网 DNS"
-            desc="解析 *.尾巴域名（MagicDNS）"
+          <SettingRow
+            label="使用组网 DNS (MagicDNS)"
+            description={
+              status?.magicDnsSuffix
+                ? `自动解析组网域名（*.${status.magicDnsSuffix}）及云端下发的全局 DNS`
+                : "启用后可直接通过设备名访问组网节点"
+            }
             checked={!!prefs?.corpDns}
             disabled={busy}
             onChange={(v) => onPref("accept-dns", v)}
           />
-          <Row
+          <SettingRow
             label="接受子网路由"
-            desc="访问别人分享出来的局域网网段"
+            description="访问组网内其它子网路由器宣告的内网网段（对应 accept-routes）"
             checked={!!prefs?.routeAll}
             disabled={busy}
             onChange={(v) => onPref("accept-routes", v)}
           />
-          <Row
-            label="允许外来连接"
-            desc="关闭后开启增强防护，拒绝组网入站"
-            checked={!prefs?.shieldsUp}
+          <SettingRow
+            label="阻止传入连接 (Shields Up)"
+            description="开启后拒绝所有来自组网其它节点主动发起的入站连接，仅允许本机主动出站访问"
+            badge={
+              prefs?.shieldsUp ? (
+                <Badge variant="warning">入站已封锁</Badge>
+              ) : undefined
+            }
+            checked={!!prefs?.shieldsUp}
             disabled={busy}
-            onChange={(v) => onPref("shields-up", !v)}
+            onChange={(v) => onPref("shields-up", v)}
           />
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-sm">子网路由器向导</CardTitle>
-          <CardDescription>
-            把本机局域网网段分享给组网内其他设备。保存后还须在管理后台批准路由。
-          </CardDescription>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <CardTitle>子网路由宣告</CardTitle>
+              <CardDescription>
+                将本机所在局域网的 CIDR 网段共享给组网访问；保存后需在网页控制台或「云端管理」批准生效
+              </CardDescription>
+            </div>
+            {routesDirty ? <Badge variant="warning">未保存修改</Badge> : null}
+          </div>
         </CardHeader>
         <CardContent className="space-y-3">
-          <ol className="list-decimal space-y-1 pl-4 text-xs text-muted-foreground">
-            <li>确认本机已连上要分享的局域网</li>
-            <li>填写 CIDR（可点下方预设）</li>
-            <li>检查 IP 转发提示</li>
-            <li>保存后到网页后台批准「子网路由」</li>
-          </ol>
           <div className="flex flex-wrap gap-1.5">
             {ROUTE_PRESETS.map((p) => (
               <Button
                 key={p.cidr}
                 type="button"
-                size="sm"
+                size="xs"
                 variant="outline"
                 disabled={busy}
                 onClick={() => {
-                  const cur = routes
-                    .split(/[,\n]/)
-                    .map((s) => s.trim())
-                    .filter(Boolean);
-                  if (!cur.includes(p.cidr)) cur.push(p.cidr);
-                  setRoutes(cur.join(", "));
+                  const next = cidrs.includes(p.cidr)
+                    ? cidrs
+                    : [...cidrs, p.cidr];
+                  setRoutes([...next, ...invalid].join(", "));
+                  setRoutesDirty(true);
                 }}
               >
-                {p.label} · {p.cidr}
+                + {p.label} ({p.cidr})
               </Button>
             ))}
           </div>
+
           <Textarea
             className="min-h-20 font-mono text-xs"
             value={routes}
-            onChange={(e) => setRoutes(e.target.value)}
-            placeholder="10.0.0.0/8,192.168.0.0/24"
+            onChange={(e) => {
+              setRoutes(e.target.value);
+              setRoutesDirty(true);
+            }}
+            placeholder="例如：192.168.1.0/24, 10.0.0.0/8（留空并保存可清除宣告）"
+            aria-invalid={invalid.length > 0}
           />
-          <div className="flex flex-wrap gap-2">
+
+          {invalid.length > 0 ? (
+            <p className="text-xs text-destructive">
+              以下 CIDR 格式不合法（请使用 IP/掩码位数，如 192.168.1.0/24）：
+              <span className="ml-1 font-mono font-semibold">
+                {invalid.join(", ")}
+              </span>
+            </p>
+          ) : null}
+
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               size="sm"
-              disabled={busy}
-              onClick={() =>
-                onStringPref(
-                  "advertise-routes",
-                  routes
-                    .split(/[,\n]/)
-                    .map((s) => s.trim())
-                    .filter(Boolean)
-                    .join(","),
-                )
-              }
+              disabled={busy || invalid.length > 0}
+              onClick={handleSaveRoutes}
             >
-              保存宣告路由
+              <Route />
+              保存子网路由
             </Button>
+            {routesDirty ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => {
+                  setRoutes(serverRoutes);
+                  setRoutesDirty(false);
+                }}
+              >
+                放弃修改
+              </Button>
+            ) : null}
             <Button
               type="button"
               size="sm"
               variant="outline"
-              disabled={busy}
-              onClick={() =>
-                void tsApi
-                  .ipForwardHint()
-                  .then(setHint)
-                  .catch((e) => toast.error(String(e)))
-              }
+              loading={checkingHint}
+              onClick={() => void handleCheckForward()}
             >
-              重新检测 IP 转发
+              {!checkingHint ? <RefreshCw /> : null}
+              检测系统 IP 转发
             </Button>
           </div>
+
           {hint ? (
             <div
-              className={`rounded-lg border px-3 py-2 text-xs ${
+              className={
                 hint.ok
-                  ? "border-emerald-500/30 bg-emerald-500/5 text-emerald-800 dark:text-emerald-200"
-                  : "border-amber-500/30 bg-amber-500/5 text-amber-900 dark:text-amber-100"
-              }`}
+                  ? "rounded-md border border-success/35 bg-success-subtle px-3 py-2 text-xs"
+                  : "rounded-md border border-warning/40 bg-warning-subtle px-3 py-2 text-xs"
+              }
             >
-              <p className="font-medium">{hint.detail}</p>
-              {hint.steps.length ? (
-                <ul className="mt-1 list-disc space-y-0.5 pl-4">
+              <p className="flex items-center gap-1.5 font-medium text-foreground">
+                {hint.ok ? <CheckCircle2 className="size-3.5 text-success" /> : null}
+                {hint.detail}
+              </p>
+              {hint.steps.length > 0 ? (
+                <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-muted-foreground">
                   {hint.steps.map((s) => (
                     <li key={s}>{s}</li>
                   ))}
@@ -189,102 +276,98 @@ export function NetworkPage({
 
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-sm">应用连接器（本机）</CardTitle>
+          <CardTitle>应用连接器 (App Connector)</CardTitle>
           <CardDescription>
-            开启后本机可作为 App Connector。要分流的域名列表在云端访问策略 /
-            管理后台配置，不在本机逐条填写。
+            将本机宣告为域名级分流连接器；目标域名清单在云端访问控制策略（ACL）中统一下发
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          <Row
-            label="宣告为本机连接器"
-            desc="对应 advertise-connector；域名与审批在策略侧"
+          <SettingRow
+            label="宣告本机为应用连接器"
+            description="对应 advertise-connector；开启后需在访问控制策略中配置连接器关联标签"
             checked={!!prefs?.advertiseConnector}
             disabled={busy}
             onChange={(v) => onPref("advertise-connector", v)}
           />
-          <div className="flex flex-wrap gap-2">
+          <div>
             <Button
               type="button"
               size="sm"
               variant="outline"
-              disabled={busy}
-              onClick={() =>
+              loading={appcLoading}
+              onClick={() => {
+                setAppcLoading(true);
                 void tsApi
                   .appcRoutes()
-                  .then((t) => toast.message(t.slice(0, 500)))
+                  .then(setAppcOut)
                   .catch((e) => toast.error(String(e)))
-              }
+                  .finally(() => setAppcLoading(false));
+              }}
             >
-              查看已学到的连接器路由
+              查看已下发的连接器域名路由
             </Button>
           </div>
-          <p className="text-[11px] text-muted-foreground">
-            域名列表由管理后台 / 访问策略下发；本按钮调用开源 CLI 的 appc-routes。
-          </p>
+          {appcOut ? (
+            <ConsoleOutput
+              title="应用连接器路由表 (appc-routes)"
+              value={appcOut}
+              onClear={() => setAppcOut("")}
+              maxHeightClass="max-h-48"
+            />
+          ) : null}
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-sm">MagicDNS 解析测试</CardTitle>
+          <CardTitle>MagicDNS 域名解析测试</CardTitle>
           <CardDescription>
-            用组网名字测解析与连通（等同 ping 尾巴域名）
+            验证组网设备域名解析、身份归属与端到端连通性（支持回车直接测试）
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          <div className="flex flex-wrap gap-2">
+          <form
+            className="flex flex-wrap items-center gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleDnsTest();
+            }}
+          >
             <Input
               className="max-w-sm font-mono"
               value={dnsName}
-              onChange={(e) => setDnsName(e.target.value)}
-              placeholder="设备名.尾巴域名"
+              onChange={(e) => {
+                setDnsName(e.target.value);
+                setDnsDirty(true);
+              }}
+              placeholder={
+                status?.magicDnsSuffix
+                  ? `设备名.${status.magicDnsSuffix}`
+                  : "设备名.tailxxxx.ts.net"
+              }
             />
             <Button
-              type="button"
+              type="submit"
               size="sm"
-              disabled={busy || !dnsName.trim()}
-              onClick={() =>
-                void tsApi
-                  .dnsQuery(dnsName.trim())
-                  .then(setDnsOut)
-                  .catch((e) => setDnsOut(String(e)))
-              }
+              loading={dnsLoading}
+              disabled={!dnsName.trim()}
             >
-              测试
+              {!dnsLoading ? <Search /> : null}
+              解析测试
             </Button>
-          </div>
+          </form>
+
           {dnsOut ? (
-            <pre className="max-h-48 overflow-auto rounded-lg border bg-muted/40 p-3 font-mono text-[11px] whitespace-pre-wrap">
-              {dnsOut}
-            </pre>
+            <ConsoleOutput
+              title={dnsErr ? "MagicDNS 解析失败" : "MagicDNS 解析与探测结果"}
+              value={dnsOut}
+              isError={dnsErr}
+              onClear={() => setDnsOut("")}
+              maxHeightClass="max-h-52"
+            />
           ) : null}
         </CardContent>
       </Card>
-    </div>
-  );
-}
-
-function Row({
-  label,
-  desc,
-  checked,
-  disabled,
-  onChange,
-}: {
-  label: string;
-  desc: string;
-  checked: boolean;
-  disabled?: boolean;
-  onChange: (v: boolean) => void;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2.5">
-      <div>
-        <Label className="text-sm">{label}</Label>
-        <p className="text-[11px] text-muted-foreground">{desc}</p>
-      </div>
-      <Switch checked={checked} disabled={disabled} onCheckedChange={onChange} />
-    </div>
+    </PageContainer>
   );
 }

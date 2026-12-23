@@ -1,4 +1,20 @@
-import { Cloud, ExternalLink, Loader2, LogIn, LogOut } from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  ChevronDown,
+  ChevronUp,
+  CloudCog,
+  Copy,
+  ExternalLink,
+  KeyRound,
+  LogIn,
+  LogOut,
+  RefreshCw,
+  Server,
+} from "lucide-react";
+import { toast } from "sonner";
+import { InlineConfirmButton } from "@/components/console/InlineConfirmButton";
+import { PageContainer, PageHeader } from "@/components/console/PageHeader";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -7,7 +23,17 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import type { StatusView } from "@/lib/tailscale";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { safeOpenUrl } from "@/lib/desktop";
+import { copyText, redactDiagnosticText } from "@/lib/errorReport";
+import {
+  backendStateLabel,
+  keyExpiryLabel,
+  type StatusView,
+} from "@/lib/tailscale";
+
+const OFFICIAL_CONTROL = "https://controlplane.tailscale.com";
 
 export function AccountPage({
   status,
@@ -20,126 +46,256 @@ export function AccountPage({
 }: {
   status: StatusView | null;
   busy: boolean;
-  onLogin: () => void;
+  onLogin: (loginServer?: string) => void;
   onLogout: () => void;
-  onReauth: () => void;
+  onReauth: (loginServer?: string) => void;
   onOpenAdmin: () => void;
   onOpenCloud: () => void;
 }) {
-  const a = status?.account;
-  const loggedOut = status?.prefs.loggedOut;
+  const currentControl = status?.prefs.controlUrl?.trim() || "";
+  const isCustomControl =
+    Boolean(currentControl) && currentControl !== OFFICIAL_CONTROL;
+
+  const [showCustomServer, setShowCustomServer] = useState(isCustomControl);
+  const [loginServer, setLoginServer] = useState(
+    isCustomControl ? currentControl : "",
+  );
+
+  useEffect(() => {
+    if (isCustomControl && !loginServer) {
+      setLoginServer(currentControl);
+      setShowCustomServer(true);
+    }
+  }, [currentControl, isCustomControl, loginServer]);
+
+  const loggedIn =
+    Boolean(status) &&
+    !status?.prefs.loggedOut &&
+    status?.backendState !== "NeedsLogin";
+
+  const expiryText = keyExpiryLabel(status?.selfKeyExpiry, status?.selfExpired);
+  const displayName =
+    status?.account.displayName || status?.account.loginName || "未登录账号";
+  const initials = displayName.slice(0, 2).toUpperCase();
+
+  const serverInvalid =
+    loginServer.trim().length > 0 &&
+    !/^https?:\/\/[^\s]+$/i.test(loginServer.trim());
+
+  const effectiveServer = showCustomServer ? loginServer.trim() || undefined : undefined;
 
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
-      <header>
-        <h1 className="text-xl font-semibold tracking-tight">账号</h1>
-        <p className="text-sm text-muted-foreground">
-          本机登录与官方客户端相同：点登录后打开系统浏览器，在网页完成身份验证。管理全网设备 /
-          DNS / 策略请到「云端管理」用访问令牌。
-        </p>
-      </header>
+    <PageContainer>
+      <PageHeader
+        title="账号与验证"
+        badge={
+          <Badge variant={loggedIn ? "success" : "warning"}>
+            {backendStateLabel(status?.backendState)}
+          </Badge>
+        }
+        description="管理本机关联的组网身份、节点密钥有效期，支持直连 Tailscale 官方控制面或自建 Headscale 控制服务器。"
+      />
+
+      {status?.authUrl ? (
+        <Card className="border-primary/40 bg-accent/35">
+          <CardHeader>
+            <div className="flex items-center justify-between gap-2">
+              <CardTitle>等待浏览器完成登录授权</CardTitle>
+              <Badge variant="info">授权链接已就绪</Badge>
+            </div>
+            <CardDescription>
+              若系统浏览器未自动弹出，可点击下方按钮手动打开或复制链接到已登录账号的浏览器中完成绑定。
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2.5">
+            <div className="rounded-md border border-border bg-card px-3 py-2 font-mono text-xs text-muted-foreground break-all">
+              {redactDiagnosticText(status.authUrl)}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                size="sm"
+                onClick={() =>
+                  void safeOpenUrl(status.authUrl).catch((e) =>
+                    toast.error(e instanceof Error ? e.message : String(e)),
+                  )
+                }
+              >
+                <ExternalLink />
+                在浏览器中打开授权页
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={async () => {
+                  if (await copyText(status.authUrl)) {
+                    toast.success("已复制完整登录授权链接");
+                  }
+                }}
+              >
+                <Copy />
+                复制授权链接
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
 
       <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm">当前身份</CardTitle>
-          <CardDescription>
-            {loggedOut
-              ? "已登出 / 未登录"
-              : a?.loginName ||
-                (status
-                  ? `未读取到账号（状态 ${status.backendState}）。若关掉官方桌面就不正常，请到顶栏点「启动」把服务改挂到 TailCN 内嵌内核，再点「浏览器登录」。`
-                  : "未读取到账号信息")}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <div className="flex items-center gap-3">
-            {a?.profilePicUrl ? (
-              <img
-                src={a.profilePicUrl}
-                alt=""
-                className="size-12 rounded-full border border-border object-cover"
-              />
-            ) : (
-              <div className="flex size-12 items-center justify-center rounded-full bg-muted text-sm text-muted-foreground">
-                ?
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="flex size-10 shrink-0 items-center justify-center rounded-full border border-primary/25 bg-accent font-semibold text-xs text-accent-foreground">
+                {initials}
               </div>
-            )}
-            <div>
-              <div className="font-medium">{a?.displayName || "—"}</div>
-              <div className="text-xs text-muted-foreground">
-                {a?.loginName || "—"}
+              <div className="space-y-0.5">
+                <CardTitle>{displayName}</CardTitle>
+                <CardDescription>
+                  {status?.account.loginName || "点击下方「浏览器登录」绑定你的组网身份"}
+                </CardDescription>
               </div>
             </div>
+            {expiryText ? (
+              <Badge variant={status?.selfExpired ? "destructive" : "warning"}>
+                <KeyRound className="size-3" />
+                {expiryText}
+              </Badge>
+            ) : loggedIn ? (
+              <Badge variant="success">节点密钥有效</Badge>
+            ) : null}
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" size="sm" disabled={busy} onClick={onLogin}>
-              {busy ? <Loader2 className="animate-spin" /> : <LogIn />}
-              浏览器登录
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              disabled={busy}
-              onClick={onReauth}
-            >
-              强制重新验证
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={onLogout}
-            >
-              <LogOut />
-              登出
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              disabled={busy}
-              onClick={onOpenAdmin}
-            >
-              <ExternalLink />
-              打开网页后台
-            </Button>
-            <Button type="button" size="sm" variant="outline" onClick={onOpenCloud}>
-              <Cloud />
-              云端管理
-            </Button>
+        </CardHeader>
+
+        <CardContent className="space-y-4">
+          <div className="grid gap-2.5 rounded-md border border-border bg-muted/30 p-3 text-xs @md/page:grid-cols-3">
+            <div className="space-y-0.5">
+              <span className="text-muted-foreground">组网域名 (Tailnet)</span>
+              <p className="truncate font-mono font-medium text-foreground">
+                {status?.magicDnsSuffix || "—"}
+              </p>
+            </div>
+            <div className="space-y-0.5">
+              <span className="text-muted-foreground">控制面地址 (Control URL)</span>
+              <p
+                className="truncate font-mono font-medium text-foreground"
+                title={currentControl || OFFICIAL_CONTROL}
+              >
+                {currentControl || OFFICIAL_CONTROL}
+              </p>
+            </div>
+            <div className="space-y-0.5">
+              <span className="text-muted-foreground">本机密钥到期时间</span>
+              <p className="truncate font-mono font-medium text-foreground tabular-nums">
+                {status?.selfKeyExpiry
+                  ? status.selfKeyExpiry.slice(0, 10)
+                  : loggedIn
+                    ? "长期有效（已禁用过期）"
+                    : "—"}
+              </p>
+            </div>
           </div>
-          {status?.adminUrl ? (
-            <p className="font-mono text-[11px] text-muted-foreground break-all">
-              {status.adminUrl}
-            </p>
-          ) : null}
+
+          <div className="rounded-md border border-border bg-card p-3">
+            <button
+              type="button"
+              onClick={() => setShowCustomServer((v) => !v)}
+              className="flex w-full cursor-pointer items-center justify-between gap-2 text-left text-xs font-medium text-foreground"
+            >
+              <span className="flex items-center gap-2">
+                <Server className="size-3.5 text-primary" />
+                自定义控制服务器（Headscale / 企业私有控制面）
+                {isCustomControl ? (
+                  <Badge variant="info">当前使用自定义控制面</Badge>
+                ) : null}
+              </span>
+              {showCustomServer ? (
+                <ChevronUp className="size-4 text-muted-foreground" />
+              ) : (
+                <ChevronDown className="size-4 text-muted-foreground" />
+              )}
+            </button>
+
+            {showCustomServer ? (
+              <div className="mt-3 space-y-1.5 border-t border-border/70 pt-3">
+                <Label htmlFor="login-server-url" className="text-xs">
+                  控制面 URL（对应 <code className="font-mono">--login-server</code>，留空则连接 Tailscale 官方控制面）
+                </Label>
+                <Input
+                  id="login-server-url"
+                  className="font-mono text-xs"
+                  placeholder="例如 https://headscale.example.com"
+                  value={loginServer}
+                  aria-invalid={serverInvalid}
+                  onChange={(e) => setLoginServer(e.target.value)}
+                />
+                {serverInvalid ? (
+                  <p className="text-xs text-destructive">
+                    请输入以 https:// 或 http:// 开头的完整控制服务器地址
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                disabled={busy || serverInvalid}
+                onClick={() => onLogin(effectiveServer)}
+              >
+                <LogIn />
+                {loggedIn ? "切换或重新绑定账号" : "浏览器登录"}
+              </Button>
+              {loggedIn ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy || serverInvalid}
+                  onClick={() => onReauth(effectiveServer)}
+                >
+                  <RefreshCw />
+                  重新验证续期密钥
+                </Button>
+              ) : null}
+            </div>
+
+            {loggedIn ? (
+              <InlineConfirmButton
+                size="sm"
+                variant="destructive"
+                icon={<LogOut />}
+                label="登出当前账号"
+                confirmLabel="确认登出并吊销本机会话"
+                disabled={busy}
+                onConfirm={onLogout}
+              />
+            ) : null}
+          </div>
         </CardContent>
       </Card>
 
       <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm">登录 vs 访问令牌</CardTitle>
+        <CardHeader>
+          <CardTitle>组网全局治理入口</CardTitle>
+          <CardDescription>
+            可直接在客户端内置的中文「云端管理」工作台完成设备审批、DNS、ACL 图形化编排与密钥发放，或打开网页管理后台。
+          </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-2 text-sm text-muted-foreground">
-          <p>
-            <span className="font-medium text-foreground">本机登录：</span>
-            系统浏览器打开 login.tailscale.com（或你的控制面），用 Google / Microsoft
-            等账号验证，让这台电脑加入组网。不能用来改全网 ACL、DNS、审批设备。
-          </p>
-          {status?.authUrl ? (
-            <p className="break-all font-mono text-[11px] text-foreground/80">
-              当前登录链接：{status.authUrl}
-            </p>
-          ) : null}
-          <p>
-            <span className="font-medium text-foreground">API 访问令牌 / OAuth：</span>
-            在「云端管理」填写个人访问令牌，或 OAuth 客户端 ID+密钥（信任凭证，按 scopes
-            最小授权）。官方不支持用账号密码直接调 API。
-          </p>
+        <CardContent className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" variant="secondary" onClick={onOpenCloud}>
+            <CloudCog />
+            打开内置云端管理工作台
+          </Button>
+          <Button type="button" size="sm" variant="outline" onClick={onOpenAdmin}>
+            <ExternalLink />
+            打开网页管理后台
+          </Button>
         </CardContent>
       </Card>
-    </div>
+    </PageContainer>
   );
 }

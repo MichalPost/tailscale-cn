@@ -1,6 +1,19 @@
 import { useEffect, useState } from "react";
-import { useTheme } from "next-themes";
+import {
+  CheckCircle2,
+  Cpu,
+  Download,
+  Play,
+  RefreshCw,
+  ShieldCheck,
+  Square,
+  Terminal,
+} from "lucide-react";
 import { toast } from "sonner";
+import { InlineConfirmButton } from "@/components/console/InlineConfirmButton";
+import { PageContainer, PageHeader } from "@/components/console/PageHeader";
+import { SettingRow } from "@/components/console/SettingRow";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -11,17 +24,20 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import {
-  checkForUpdate,
   getAutostart,
   getNotifyEnabled,
+  probeUpdate,
   setAutostart,
   setNotifyEnabled,
+  type UpdateCheckResult,
 } from "@/lib/desktop";
-import { needsKernelHelp } from "@/components/KernelBanner";
-import type { KernelInfo, StatusView } from "@/lib/tailscale";
-import { segmentedClass } from "@/lib/segmented";
+import {
+  isTauriRuntime,
+  tsApi,
+  type KernelInfo,
+  type StatusView,
+} from "@/lib/tailscale";
 
 export function PrefsPage({
   status,
@@ -40,326 +56,372 @@ export function PrefsPage({
   onStartKernel: () => void;
   onStopKernel: () => void;
 }) {
-  const p = status?.prefs;
-  const { theme, setTheme } = useTheme();
-  const [hostname, setHostname] = useState(p?.hostname || "");
-  const [nickname, setNickname] = useState(p?.nickname || "");
-  const [autostart, setAutostartUi] = useState(false);
-  const [notify, setNotifyUi] = useState(true);
-  const [updateBusy, setUpdateBusy] = useState(false);
-  const [themeMounted, setThemeMounted] = useState(false);
+  const prefs = status?.prefs;
+
+  const [hostname, setHostname] = useState("");
+  const [hostDirty, setHostDirty] = useState(false);
+  const [nickname, setNickname] = useState("");
+  const [nickDirty, setNickDirty] = useState(false);
+
+  const [autostart, setAutostartState] = useState(false);
+  const [notifyOn, setNotifyState] = useState(true);
+  const [hotkeyOn, setHotkeyOn] = useState(true);
+
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
 
   useEffect(() => {
-    setHostname(p?.hostname || "");
-    setNickname(p?.nickname || "");
-  }, [p?.hostname, p?.nickname]);
+    if (!hostDirty) {
+      setHostname(prefs?.hostname || status?.selfHost || "");
+    }
+  }, [hostDirty, prefs?.hostname, status?.selfHost]);
 
   useEffect(() => {
-    void getAutostart().then(setAutostartUi);
-    void getNotifyEnabled().then(setNotifyUi);
+    if (!nickDirty) {
+      setNickname(prefs?.nickname || "");
+    }
+  }, [nickDirty, prefs?.nickname]);
+
+  useEffect(() => {
+    void getAutostart().then(setAutostartState);
+    void getNotifyEnabled().then(setNotifyState);
+    if (isTauriRuntime()) {
+      void tsApi
+        .isShortcutEnabled()
+        .then(setHotkeyOn)
+        .catch(() => {});
+    }
   }, []);
 
-  useEffect(() => {
-    setThemeMounted(true);
-  }, []);
+  const sshSupported = prefs?.sshServerSupported !== false;
+  const autoUpdateSupported = prefs?.autoUpdateSupported === true;
+
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    try {
+      const res = await probeUpdate();
+      setUpdateInfo(res);
+      if (!res.available) {
+        toast.success("当前已是最新版本客户端");
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
 
   return (
-    <div className="@container/prefs mx-auto max-w-3xl space-y-4">
-      <header>
-        <h1 className="text-xl font-semibold tracking-tight">偏好</h1>
-        <p className="text-sm text-muted-foreground">
-          桌面行为与组网开关。快捷键 Ctrl+Shift+T 显示/隐藏窗口
-        </p>
-      </header>
+    <PageContainer>
+      <PageHeader
+        title="偏好设置"
+        badge={
+          <Badge variant={kernel?.ready ? "success" : "warning"}>
+            {kernel?.bundled ? "内嵌内核已集成" : "外部系统内核"}
+          </Badge>
+        }
+        description="管理本机内嵌 Tailscale 组网服务、Windows 防火墙状态、设备标识与桌面端运行偏好。"
+      />
 
       <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm">组网服务（Windows）</CardTitle>
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Cpu className="size-4 text-primary" />
+              <CardTitle>内嵌组网内核与系统服务</CardTitle>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                type="button"
+                size="xs"
+                variant={kernel?.ready ? "outline" : "default"}
+                disabled={busy}
+                onClick={onStartKernel}
+              >
+                <Play />
+                {kernel?.ready ? "重新校验 / 修复服务" : "启动并修复服务"}
+              </Button>
+              {kernel?.ready ? (
+                <InlineConfirmButton
+                  size="xs"
+                  variant="ghost"
+                  icon={<Square />}
+                  label="停止后台服务"
+                  confirmLabel="确认停止服务"
+                  disabled={busy}
+                  onConfirm={onStopKernel}
+                />
+              ) : null}
+            </div>
+          </div>
           <CardDescription>
-            启动/停止系统守护进程。与总览「连接」不同：连接只是
-            up/down，服务停掉后整个 LocalAPI 都不可用。
+            {kernel?.detail ||
+              "安装包已内置 tailscaled.exe、tailscale.exe 与 wintun.dll，无需另行安装官方客户端。"}
           </CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-sm text-muted-foreground">
-            {needsKernelHelp(status, kernel)
-              ? kernel?.detail || "服务未就绪"
-              : kernel?.detail || "服务运行中"}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              size="sm"
-              disabled={busy || !needsKernelHelp(status, kernel)}
-              onClick={onStartKernel}
-            >
-              启动服务
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={busy || needsKernelHelp(status, kernel)}
-              onClick={onStopKernel}
-            >
-              停止服务
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm">外观</CardTitle>
-          <CardDescription>浅色 / 深色，或跟随系统</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="flex flex-wrap gap-2" role="group" aria-label="外观主题">
-            {(
-              [
-                ["system", "跟随系统"],
-                ["light", "浅色"],
-                ["dark", "深色"],
-              ] as const
-            ).map(([value, label]) => {
-              const selected = themeMounted && theme === value
-              return (
-                <Button
-                  key={value}
-                  type="button"
-                  size="sm"
-                  variant={selected ? "default" : "outline"}
-                  aria-pressed={selected}
-                  className={segmentedClass(
-                    selected,
-                    !themeMounted && "opacity-70",
-                  )}
-                  disabled={!themeMounted}
-                  onClick={() => setTheme(value)}
-                >
-                  {label}
-                </Button>
-              )
-            })}
-          </div>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm">桌面</CardTitle>
-          <CardDescription>开机自启、通知与客户端更新</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-2">
-          <Row
-            label="开机自动启动"
-            desc="登录 Windows 后自动运行 TailCN（驻留托盘）"
-            checked={autostart}
-            disabled={busy}
-            onChange={(v) => {
-              void setAutostart(v)
-                .then(() => setAutostartUi(v))
-                .catch((e) => toast.error(String(e)));
-            }}
-          />
-          <Row
-            label="桌面通知"
-            desc="连接状态变化时弹出系统通知"
-            checked={notify}
-            disabled={busy}
-            onChange={(v) => {
-              void setNotifyEnabled(v).then(() => setNotifyUi(v));
-            }}
-          />
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={updateBusy}
-              onClick={() => {
-                setUpdateBusy(true);
-                void checkForUpdate()
-                  .then((msg) => toast.message(msg))
-                  .catch((e) => toast.error(String(e)))
-                  .finally(() => setUpdateBusy(false));
-              }}
-            >
-              {updateBusy ? "检查中…" : "检查 TailCN 更新"}
-            </Button>
-            <span className="text-[11px] text-muted-foreground">
-              需要发布签名后才能自动更新安装包
-            </span>
-          </div>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm">Tailscale SSH</CardTitle>
-          <CardDescription>
-            开启后，组网内设备可用「ssh 用户@本机尾巴名」登录，无需本机开 22
-            端口到公网。访问策略里的 SSH 规则与网络放行仍须在云端配置。
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-2">
-          <Row
-            label="接受 SSH 会话"
-            desc="本机作为 SSH 服务端；会话由组网加密承载"
-            checked={!!p?.runSsh}
-            disabled={busy}
-            onChange={(v) => onPref("ssh", v)}
-          />
-          <p className="text-[11px] text-muted-foreground">
-            示例：ssh 你的系统用户@{p?.hostname || "本机名"}.
-            {status?.magicDnsSuffix || "尾巴域名"}。谁能连、用哪个系统用户，看「云端管理 →
-            访问策略 → SSH」。
-          </p>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm">功能开关</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-2">
-          <Row
-            label="允许外来连接"
-            desc="关闭则增强防护（shields-up），组网入站会被拒绝"
-            checked={!p?.shieldsUp}
-            disabled={busy}
-            onChange={(v) => onPref("shields-up", !v)}
-          />
-          <Row
-            label="无人值守运行"
-            desc="Windows 必需：关掉官方托盘/注销用户后 IPN 仍保持运行；否则 LocalAPI 客户端一断就会掉到 NoState"
-            checked={!!p?.unattended}
-            disabled={busy}
-            onChange={(v) => onPref("unattended", v)}
-          />
-          <Row
-            label="分享为本机出口"
-            desc="让别人可以把流量从你这台机器出去（需管理后台允许）"
-            checked={!!p?.advertiseExitNode}
-            disabled={busy}
-            onChange={(v) => onPref("advertise-exit-node", v)}
-          />
-          <Row
-            label="开启简易网页管理"
-            desc="在组网内用浏览器打开本机管理页（端口 5252）"
-            checked={!!p?.webclient}
-            disabled={busy}
-            onChange={(v) => onPref("webclient", v)}
-          />
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm">主机名与账号昵称</CardTitle>
-          <CardDescription>主机名出现在组网设备列表；昵称用于多账号切换显示</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          <div className="flex flex-wrap gap-2">
-            <Input
-              className="max-w-xs"
-              value={hostname}
-              onChange={(e) => setHostname(e.target.value)}
-              placeholder="主机名"
-            />
-            <Button
-              type="button"
-              size="sm"
-              disabled={busy}
-              onClick={() => onStringPref("hostname", hostname.trim())}
-            >
-              保存主机名
-            </Button>
+          <div className="flex flex-wrap gap-1.5">
+            <Badge variant={kernel?.ready ? "success" : "warning"}>
+              服务状态：{kernel?.ready ? "运行中" : "未就绪"}
+            </Badge>
+            <Badge variant={kernel?.serviceOurs ? "info" : "neutral"}>
+              归属：{kernel?.serviceOurs ? "TailCN 内嵌内核" : "系统已有服务"}
+            </Badge>
+            {kernel?.wintunPresent !== undefined ? (
+              <Badge variant={kernel.wintunPresent ? "success" : "destructive"}>
+                Wintun 网卡驱动：{kernel.wintunPresent ? "已随包就绪" : "缺失"}
+              </Badge>
+            ) : null}
+            {kernel?.firewallReady !== undefined ? (
+              <Badge variant={kernel.firewallReady ? "success" : "warning"}>
+                UDP 41641 防火墙：{kernel.firewallReady ? "已放行直连" : "待放行（点击修复）"}
+              </Badge>
+            ) : null}
+            <Badge variant={status?.source === "localapi" ? "success" : "neutral"}>
+              IPC：{status?.source === "localapi" ? "Named Pipe 直连 (<2ms)" : "CLI 桥接"}
+            </Badge>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Input
-              className="max-w-xs"
-              value={nickname}
-              onChange={(e) => setNickname(e.target.value)}
-              placeholder="账号昵称，如 公司"
-            />
-            <Button
-              type="button"
-              size="sm"
-              disabled={busy}
-              onClick={() => onStringPref("nickname", nickname.trim())}
-            >
-              保存昵称
-            </Button>
+
+          <div className="grid gap-2 rounded-md border border-border bg-muted/30 p-3 font-mono text-[11px] text-muted-foreground @md/page:grid-cols-2">
+            <div className="truncate" title={kernel?.daemonPath}>
+              守护进程：{kernel?.daemonPath || "—"}
+            </div>
+            <div className="truncate" title={kernel?.cliPath}>
+              控制程序：{kernel?.cliPath || "—"}
+            </div>
           </div>
         </CardContent>
       </Card>
 
       <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm">两类更新，别混</CardTitle>
+        <CardHeader>
+          <CardTitle>本机标识</CardTitle>
           <CardDescription>
-            <span className="text-foreground">组网内核</span>
-            （tailscaled）由下方开关或重装带新内核的安装包更新；
-            <span className="text-foreground">TailCN 桌面壳</span>
-            走「关于」或本页的检查安装包更新。
+            设备名用于生成组网 MagicDNS 域名；档案昵称用于区分本机保存的多套账号配置。
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-2">
-          <Row
-            label="组网侧：检查更新"
-            desc="内核有新版本时提醒（open-source CLI）"
-            checked={!!p?.autoUpdateCheck}
-            disabled={busy}
-            onChange={(v) => onPref("update-check", v)}
-          />
-          <Row
-            label="组网侧：自动安装"
-            desc="发现内核新版本后自动更新"
-            checked={!!p?.autoUpdateApply}
-            disabled={busy}
-            onChange={(v) => onPref("auto-update", v)}
-          />
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={updateBusy}
-            onClick={() => {
-              setUpdateBusy(true);
-              void checkForUpdate()
-                .then((m) => toast.message(m))
-                .finally(() => setUpdateBusy(false));
-            }}
-          >
-            检查 TailCN 安装包更新
-          </Button>
+        <CardContent className="grid gap-3 @md/page:grid-cols-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="pref-hostname" className="text-xs">
+              本机设备名 (Hostname)
+            </Label>
+            <div className="flex gap-2">
+              <Input
+                id="pref-hostname"
+                className="font-mono text-xs"
+                placeholder="例如 office-win11"
+                value={hostname}
+                onChange={(e) => {
+                  setHostname(e.target.value);
+                  setHostDirty(true);
+                }}
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant={hostDirty ? "default" : "outline"}
+                disabled={busy || !hostDirty}
+                onClick={() => {
+                  onStringPref("hostname", hostname.trim());
+                  setHostDirty(false);
+                }}
+              >
+                保存
+              </Button>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="pref-nickname" className="text-xs">
+              当前账号档案昵称
+            </Label>
+            <div className="flex gap-2">
+              <Input
+                id="pref-nickname"
+                className="text-xs"
+                placeholder="例如 公司生产网 / 家庭实验室"
+                value={nickname}
+                onChange={(e) => {
+                  setNickname(e.target.value);
+                  setNickDirty(true);
+                }}
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant={nickDirty ? "default" : "outline"}
+                disabled={busy || !nickDirty}
+                onClick={() => {
+                  onStringPref("nickname", nickname.trim());
+                  setNickDirty(false);
+                }}
+              >
+                保存
+              </Button>
+            </div>
+          </div>
         </CardContent>
       </Card>
-    </div>
-  );
-}
 
-function Row({
-  label,
-  desc,
-  checked,
-  disabled,
-  onChange,
-}: {
-  label: string;
-  desc: string;
-  checked: boolean;
-  disabled?: boolean;
-  onChange: (v: boolean) => void;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2.5">
-      <div>
-        <Label className="text-sm">{label}</Label>
-        <p className="text-[11px] text-muted-foreground">{desc}</p>
-      </div>
-      <Switch checked={checked} disabled={disabled} onCheckedChange={onChange} />
-    </div>
+      <Card>
+        <CardHeader>
+          <CardTitle>桌面端与组网运行开关</CardTitle>
+          <CardDescription>
+            针对 Windows 桌面使用习惯优化的常驻行为与平台能力边界。
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-2.5">
+          <SettingRow
+            label="开机自动启动 TailCN 界面"
+            description="登录 Windows 桌面时自动在系统托盘常驻（底层 Tailscale 系统服务本身已配置为开机自启）。"
+            checked={autostart}
+            onChange={async (v) => {
+              try {
+                await setAutostart(v);
+                setAutostartState(v);
+                toast.success(v ? "已开启开机自启" : "已关闭开机自启");
+              } catch (e) {
+                toast.error(e instanceof Error ? e.message : String(e));
+              }
+            }}
+          />
+
+          <SettingRow
+            label="系统通知提醒"
+            description="组网连接状态变更或本机节点密钥即将到期时发送桌面通知。"
+            checked={notifyOn}
+            onChange={async (v) => {
+              await setNotifyEnabled(v);
+              setNotifyState(v);
+            }}
+          />
+
+          <SettingRow
+            label="全局唤醒快捷键 (Alt + Shift + T)"
+            badge={<Badge variant="neutral">避让浏览器 Ctrl+Shift+T</Badge>}
+            description="在任意窗口按下 Alt+Shift+T 快速呼出或前置 TailCN 主控制台；如与其他软件冲突可随时关闭。"
+            checked={hotkeyOn}
+            onChange={async (v) => {
+              try {
+                const state = await tsApi.setShortcutEnabled(v);
+                setHotkeyOn(state);
+                toast.success(state ? "已启用全局唤醒快捷键" : "已停用全局唤醒快捷键");
+              } catch (e) {
+                toast.error(e instanceof Error ? e.message : String(e));
+              }
+            }}
+          />
+
+          <SettingRow
+            label="无人值守运行 (Unattended Mode)"
+            description="注销 Windows 桌面用户或重启后尚未登录桌面时保持组网隧道在线（远程桌面 RDP 宿主机必开；注意开启后无活跃桌面会话时无法实时投递 Taildrop 文件）。"
+            checked={Boolean(prefs?.unattended)}
+            disabled={busy || !status}
+            onChange={(v) => onPref("unattended", v)}
+          />
+
+          <SettingRow
+            label="本机网页管理端口 (5252)"
+            description="在组网 IP 的 5252 端口开启内置只读/轻量网页管理端。"
+            checked={Boolean(prefs?.webclient)}
+            disabled={busy || !status}
+            onChange={(v) => onPref("webclient", v)}
+          />
+
+          <SettingRow
+            label="Tailscale SSH 服务端"
+            badge={
+              !sshSupported ? (
+                <Badge variant="warning">
+                  <Terminal className="size-3" />
+                  Windows 平台仅支持作为 SSH 客户端
+                </Badge>
+              ) : undefined
+            }
+            description={
+              sshSupported
+                ? "接管本机 22 端口并通过组网身份免密认证 SSH 会话。"
+                : "上游 Tailscale 内核在 Windows 上暂未实现内置 SSH 服务端（仅 Linux/macOS/FreeBSD 支持）。如需远程终端接入本机，请启用 Windows 官方 OpenSSH Server 并通过组网 IP (100.x) 直接连接。"
+            }
+            checked={sshSupported ? Boolean(prefs?.runSsh) : false}
+            disabled={busy || !status || !sshSupported}
+            onChange={(v) => onPref("ssh", v)}
+          />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="size-4 text-primary" />
+              <CardTitle>客户端与内嵌内核更新</CardTitle>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              loading={checkingUpdate}
+              onClick={() => void handleCheckUpdate()}
+            >
+              <RefreshCw />
+              检查安装包更新
+            </Button>
+          </div>
+          <CardDescription>
+            内嵌开源编译版内核（当前打包基线 {kernel?.versionFile || status?.version || "v1.106.7"}）随 TailCN 安装包一体分发升级，禁用官方商业版 MSI 覆盖替换以防破坏中文定制集成。
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {updateInfo?.available ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-primary/35 bg-accent/40 px-3.5 py-2.5 text-xs">
+              <div className="space-y-0.5">
+                <p className="font-semibold text-foreground">
+                  发现新版本 v{updateInfo.version}
+                </p>
+                {updateInfo.notes ? (
+                  <p className="text-muted-foreground">{updateInfo.notes}</p>
+                ) : null}
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                loading={installingUpdate}
+                onClick={async () => {
+                  if (!updateInfo.install) return;
+                  setInstallingUpdate(true);
+                  try {
+                    await updateInfo.install();
+                  } catch (e) {
+                    toast.error(e instanceof Error ? e.message : String(e));
+                  } finally {
+                    setInstallingUpdate(false);
+                  }
+                }}
+              >
+                <Download />
+                确认下载并重启更新
+              </Button>
+            </div>
+          ) : updateInfo && !updateInfo.available ? (
+            <div className="flex items-center gap-2 rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+              <CheckCircle2 className="size-3.5 text-success" />
+              客户端与内嵌内核均处于最新状态。
+            </div>
+          ) : null}
+
+          {autoUpdateSupported ? (
+            <SettingRow
+              label="内核自动安装更新"
+              description="仅在使用系统独立安装的官方发行版内核时可用。"
+              checked={Boolean(prefs?.autoUpdateApply)}
+              disabled={busy || !status}
+              onChange={(v) => onPref("auto-update", v)}
+            />
+          ) : null}
+        </CardContent>
+      </Card>
+    </PageContainer>
   );
 }

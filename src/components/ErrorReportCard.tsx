@@ -2,16 +2,16 @@ import { useMemo, useState } from "react";
 import { Bot, Check, Copy, TriangleAlert, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import {
   buildAiErrorReport,
   copyText,
+  redactDiagnosticText,
   type ErrorReportInput,
 } from "@/lib/errorReport";
 import { cn } from "@/lib/utils";
 
 export function ErrorReportCard({
-  title = "出错了",
+  title = "操作遇到问题",
   message,
   page,
   action,
@@ -25,7 +25,12 @@ export function ErrorReportCard({
   className?: string;
 }) {
   const [copied, setCopied] = useState(false);
-  const [open, setOpen] = useState(true);
+
+  const backendState = status?.backendState;
+  const selfHost = status?.selfHost;
+  const version = status?.version;
+  const onlinePeers = status?.pathSummary?.online;
+  const ipcSource = status?.source;
 
   const report = useMemo(
     () =>
@@ -35,88 +40,102 @@ export function ErrorReportCard({
         page,
         action,
         kernel,
-        status,
+        status: status
+          ? ({
+              backendState,
+              selfHost,
+              version,
+              source: ipcSource,
+              pathSummary: { online: onlinePeers ?? 0 },
+            } as ErrorReportInput["status"])
+          : null,
         extra,
       }),
-    [title, message, page, action, kernel, status, extra],
+    [
+      title,
+      message,
+      page,
+      action,
+      kernel,
+      backendState,
+      selfHost,
+      version,
+      onlinePeers,
+      ipcSource,
+      extra,
+    ],
   );
 
-  if (!message?.trim() || !open) return null;
+  if (!message?.trim()) return null;
 
   return (
-    <Card
+    <div
+      role="alert"
       className={cn(
-        "mb-4 border-destructive/40 bg-destructive/5 shadow-sm",
+        "mb-4 rounded-lg border border-destructive/35 bg-destructive-subtle/50 p-3.5",
         className,
       )}
-      role="alert"
     >
-      <CardContent className="space-y-3 py-3">
-        <div className="flex items-start gap-3">
-          <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full bg-destructive/15 text-destructive">
-            <TriangleAlert className="size-4" />
-          </span>
-          <div className="min-w-0 flex-1 space-y-1">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="font-medium text-destructive">{title}</p>
-              {onDismiss ? (
-                <Button
-                  type="button"
-                  size="icon-xs"
-                  variant="ghost"
-                  aria-label="关闭"
-                  onClick={() => {
-                    setOpen(false);
-                    onDismiss();
-                  }}
-                >
-                  <X />
-                </Button>
-              ) : null}
-            </div>
-            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-destructive/20 bg-background/70 p-2.5 font-mono text-[11px] leading-relaxed text-foreground">
-              {message.trim()}
-            </pre>
-            <p className="text-[11px] text-muted-foreground">
-              点「复制给 AI」可带走完整诊断（版本、内核路径、状态），直接粘贴到对话里。
-            </p>
+      <div className="flex items-start gap-3">
+        <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md bg-destructive/15 text-destructive">
+          <TriangleAlert className="size-4" />
+        </span>
+        <div className="min-w-0 flex-1 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-destructive">{title}</p>
+            {onDismiss ? (
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                aria-label="关闭错误提示"
+                onClick={onDismiss}
+              >
+                <X />
+              </Button>
+            ) : null}
+          </div>
+
+          <pre className="max-h-36 overflow-auto rounded-md border border-destructive/20 bg-card p-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-foreground">
+            {redactDiagnosticText(message.trim())}
+          </pre>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="xs"
+              onClick={() =>
+                void copyText(report).then((ok) => {
+                  if (ok) {
+                    setCopied(true);
+                    toast.success("已复制脱敏诊断报告");
+                    window.setTimeout(() => setCopied(false), 2000);
+                  } else {
+                    toast.error("复制失败");
+                  }
+                })
+              }
+            >
+              {copied ? <Check /> : <Bot />}
+              {copied ? "已复制诊断报告" : "复制脱敏诊断"}
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={() =>
+                void copyText(redactDiagnosticText(message.trim())).then((ok) => {
+                  if (ok) toast.success("已复制错误摘要");
+                  else toast.error("复制失败");
+                })
+              }
+            >
+              <Copy />
+              复制错误摘要
+            </Button>
           </div>
         </div>
-        <div className="flex flex-wrap gap-2 pl-12">
-          <Button
-            type="button"
-            size="sm"
-            onClick={() =>
-              void copyText(report).then((ok) => {
-                if (ok) {
-                  setCopied(true);
-                  toast.success("已复制，可粘贴给 AI");
-                  window.setTimeout(() => setCopied(false), 2000);
-                } else {
-                  toast.error("复制失败，请手动全选上方错误文本");
-                }
-              })
-            }
-          >
-            {copied ? <Check /> : <Bot />}
-            {copied ? "已复制" : "复制给 AI"}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() =>
-              void copyText(message.trim()).then((ok) => {
-                if (ok) toast.success("已复制错误原文");
-                else toast.error("复制失败");
-              })
-            }
-          >
-            <Copy />
-            只复制原文
-          </Button>
-        </div>
-      </CardContent>
-    </Card>
+      </div>
+    </div>
   );
 }

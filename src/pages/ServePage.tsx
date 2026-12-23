@@ -1,22 +1,8 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from "react";
-import {
-  Copy,
-  ExternalLink,
-  Globe2,
-  Loader2,
-  Plus,
-  RefreshCw,
-  Server,
-  Trash2,
-} from "lucide-react";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { useCallback, useEffect, useState } from "react";
+import { FolderOpen, Globe, Lock, Plus, RefreshCw, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
+import { PageContainer, PageHeader } from "@/components/console/PageHeader";
+import { SegmentedControl } from "@/components/console/SegmentedControl";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -28,532 +14,362 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
-import { getServeNames, setServeName } from "@/lib/desktop";
-import { segmentedClass } from "@/lib/segmented";
-import type {
-  ServeMappingView,
-  ServeStatusView,
-  StatusView,
-} from "@/lib/tailscale";
-import { cn } from "@/lib/utils";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { getServeNames, pickDirectory, setServeName } from "@/lib/desktop";
+import type { ServeStatusView, StatusView } from "@/lib/tailscale";
+import { ServeMappingList } from "@/pages/serve/ServeMappingList";
 
-/**
- * Serve / Funnel UI modeled after common「端口映射」lists:
- * name · local port · target · status · actions — but for Tailscale Serve.
- */
+type ScopeMode = "serve" | "funnel";
+type ProtoMode = "https" | "http" | "tcp";
+
+const SCOPE_OPTIONS: ReadonlyArray<{ value: ScopeMode; label: string }> = [
+  { value: "serve", label: "仅组网访问 (Serve)" },
+  { value: "funnel", label: "公网暴露 (Funnel)" },
+];
+
+const PROTO_OPTIONS: ReadonlyArray<{ value: ProtoMode; label: string }> = [
+  { value: "https", label: "HTTPS (自动 TLS 证书)" },
+  { value: "http", label: "HTTP (明文内网)" },
+  { value: "tcp", label: "TCP 端口直通" },
+];
+
+const FUNNEL_PORTS = ["443", "8443", "10000"] as const;
+
 export function ServePage({
-  status: netStatus,
+  status,
   busy,
   onRefresh,
   onPublish,
+  onRemove,
   onReset,
 }: {
   status: StatusView | null;
   busy: boolean;
   onRefresh: () => Promise<ServeStatusView>;
-  onPublish: (target: string, path: string, funnel: boolean) => Promise<unknown>;
+  onPublish: (
+    target: string,
+    path: string,
+    funnel: boolean,
+    listenPort?: string,
+    protocol?: string,
+  ) => Promise<unknown>;
+  onRemove: (
+    listenPort: string,
+    protocol: string,
+    path: string,
+    funnel: boolean,
+  ) => Promise<unknown>;
   onReset: (funnel: boolean) => Promise<unknown>;
 }) {
-  const [serve, setServe] = useState<ServeStatusView | null>(null);
+  const [view, setView] = useState<ServeStatusView | null>(null);
   const [names, setNames] = useState<Record<string, string>>({});
-  const [err, setErr] = useState<string | null>(null);
-  const [showAdd, setShowAdd] = useState(false);
-  const [name, setName] = useState("");
-  const [localPort, setLocalPort] = useState("5173");
-  const [targetHost, setTargetHost] = useState("127.0.0.1");
-  const [targetPort, setTargetPort] = useState("5173");
-  const [mountPath, setMountPath] = useState("/");
-  const [funnel, setFunnel] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  const connected = netStatus?.backendState === "Running";
-  const selfLabel =
-    netStatus?.selfHost || netStatus?.selfDns?.split(".")[0] || "本机";
+  const [scope, setScope] = useState<ScopeMode>("serve");
+  const [protocol, setProtocol] = useState<ProtoMode>("https");
+  const [listenPort, setListenPort] = useState("443");
+  const [mountPath, setMountPath] = useState("/");
+  const [target, setTarget] = useState("3000");
 
-  const load = useCallback(async () => {
-    setErr(null);
+  const isFunnel = scope === "funnel";
+
+  const reload = useCallback(async () => {
     setLoading(true);
     try {
-      const [st, nm] = await Promise.all([onRefresh(), getServeNames()]);
-      setServe(st);
-      setNames(nm);
+      const [s, aliasMap] = await Promise.all([
+        onRefresh(),
+        getServeNames(),
+      ]);
+      setView(s);
+      setNames(aliasMap);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      toast.error(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
     }
   }, [onRefresh]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    void reload();
+  }, [reload]);
 
-  const rows = useMemo(() => serve?.mappings ?? [], [serve]);
-
-  const syncPorts = (port: string) => {
-    setLocalPort(port);
-    setTargetPort(port);
-  };
-
-  const submit = async () => {
-    const lp = localPort.trim();
-    const tp = targetPort.trim() || lp;
-    const host = targetHost.trim() || "127.0.0.1";
-    if (!lp || !/^\d+$/.test(lp)) {
-      toast.error("请填写有效的本地端口");
-      return;
-    }
-    if (!/^\d+$/.test(tp)) {
-      toast.error("请填写有效的目标端口");
-      return;
-    }
-    const dest = `http://${host}:${tp}`;
-    try {
-      await onPublish(dest, mountPath.trim() || "/", funnel);
-      // Best-effort name binding after publish (id includes proxy)
-      const after = await onRefresh();
-      setServe(after);
-      const hit = after.mappings.find(
-        (m) =>
-          m.targetPort === tp &&
-          (m.targetHost === host ||
-            m.proxy.includes(`${host}:${tp}`) ||
-            m.proxy.includes(`:${tp}`)),
-      );
-      if (hit && name.trim()) {
-        await setServeName(hit.id, name.trim());
-        setNames(await getServeNames());
+  const handleScopeChange = (next: ScopeMode) => {
+    setScope(next);
+    if (next === "funnel") {
+      if (protocol === "http") setProtocol("https");
+      if (!FUNNEL_PORTS.includes(listenPort as (typeof FUNNEL_PORTS)[number])) {
+        setListenPort("443");
       }
-      toast.success(funnel ? "已开放到公网" : "已分享到组网");
-      setShowAdd(false);
-      setName("");
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
     }
   };
 
-  const copy = async (text: string) => {
+  const handleProtocolChange = (next: ProtoMode) => {
+    if (isFunnel && next === "http") {
+      toast.error("公网暴露 (Funnel) 强制加密传输，仅支持 HTTPS 或 TLS/TCP");
+      return;
+    }
+    setProtocol(next);
+    if (next === "http" && listenPort === "443") setListenPort("80");
+    if (next === "https" && listenPort === "80") setListenPort("443");
+  };
+
+  const portNum = Number(listenPort.trim());
+  const portInvalid =
+    !Number.isInteger(portNum) ||
+    portNum < 1 ||
+    portNum > 65535 ||
+    (isFunnel &&
+      !FUNNEL_PORTS.includes(listenPort.trim() as (typeof FUNNEL_PORTS)[number]));
+
+  const handleCreate = async () => {
+    const cleanTarget = target.trim();
+    if (!cleanTarget) {
+      toast.error("请填写本机目标端口、URL 或静态文件夹路径");
+      return;
+    }
+    if (portInvalid) {
+      toast.error(
+        isFunnel
+          ? "公网暴露 (Funnel) 外部端口仅允许 443、8443 或 10000"
+          : "请输入 1–65535 之间的合法监听端口",
+      );
+      return;
+    }
     try {
-      await navigator.clipboard.writeText(text);
-      toast.success("已复制链接");
+      await onPublish(
+        cleanTarget,
+        protocol === "tcp" ? "/" : mountPath.trim() || "/",
+        isFunnel,
+        listenPort.trim(),
+        protocol,
+      );
+      await reload();
     } catch {
-      toast.message(text);
+      /* 错误已由 App runAction 捕获并格式化展示 */
     }
   };
+
+  const previewHost =
+    status?.selfDns?.replace(/\.$/, "") ||
+    (status?.selfHost && status?.magicDnsSuffix
+      ? `${status.selfHost}.${status.magicDnsSuffix}`
+      : "<本机 MagicDNS 域名>");
 
   return (
-    <div className="@container/serve mx-auto max-w-5xl space-y-4 motion-safe:animate-fade-in">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
-          <h1 className="text-xl font-semibold tracking-tight">服务分享</h1>
-          <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-            <span className="font-medium text-foreground">{selfLabel}</span>
-            <span
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px]",
-                connected
-                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                  : "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200",
-              )}
-            >
-              <span
-                className={cn(
-                  "size-1.5 rounded-full",
-                  connected ? "bg-emerald-500" : "bg-amber-500",
-                )}
-              />
-              {connected ? "已连接" : "未连接"}
-            </span>
-            <span>· 把本机端口映射到组网 / 公网（Serve · Funnel）</span>
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-2">
+    <PageContainer>
+      <PageHeader
+        title="服务暴露"
+        badge={
+          <Badge variant={isFunnel ? "warning" : "info"}>
+            {isFunnel ? "公网暴露 (Funnel)" : "组网服务分享 (Serve)"}
+          </Badge>
+        }
+        description="将本机正在运行的 Web 应用、API 端口或本地静态目录反向代理至组网域名（自动签发 Let's Encrypt HTTPS 证书），或按需开启公网暴露。"
+        actions={
           <Button
             type="button"
             size="sm"
             variant="outline"
-            disabled={busy || loading}
-            onClick={() => void load()}
+            loading={loading}
+            onClick={() => void reload()}
           >
-            {loading ? <Loader2 className="animate-spin" /> : <RefreshCw />}
-            刷新
+            <RefreshCw />
+            刷新规则
           </Button>
-          <Button
-            type="button"
-            size="sm"
-            disabled={busy}
-            onClick={() => setShowAdd((v) => !v)}
-          >
-            <Plus />
-            添加
-          </Button>
-        </div>
-      </header>
-
-      {err ? (
-        <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-          {err}
-        </div>
-      ) : null}
-
-      {showAdd ? (
-        <Card className="border-primary/25 bg-primary/5">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm">添加端口映射</CardTitle>
-            <CardDescription>
-              填写本地服务端口；可起个名称方便辨认。组网内用 Serve，公网用 Funnel（需后台开启）。
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <div className="grid gap-3 @md/serve:grid-cols-2 @2xl/serve:grid-cols-4">
-              <Field label="名称">
-                <Input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="例如 前端开发"
-                />
-              </Field>
-              <Field label="本地端口">
-                <Input
-                  value={localPort}
-                  onChange={(e) => syncPorts(e.target.value)}
-                  placeholder="5173"
-                  inputMode="numeric"
-                />
-              </Field>
-              <Field label="目标地址">
-                <Input
-                  value={targetHost}
-                  onChange={(e) => setTargetHost(e.target.value)}
-                  placeholder="127.0.0.1"
-                />
-              </Field>
-              <Field label="目标端口">
-                <Input
-                  value={targetPort}
-                  onChange={(e) => setTargetPort(e.target.value)}
-                  placeholder="5173"
-                  inputMode="numeric"
-                />
-              </Field>
-            </div>
-            <div className="grid gap-3 @md/serve:grid-cols-[1fr_auto] @md/serve:items-end">
-              <Field label="路径（挂载点）">
-                <Input
-                  value={mountPath}
-                  onChange={(e) => setMountPath(e.target.value)}
-                  placeholder="/"
-                />
-              </Field>
-              <div className="flex flex-wrap gap-2 pb-0.5">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={!funnel ? "default" : "outline"}
-                  className={segmentedClass(!funnel)}
-                  aria-pressed={!funnel}
-                  onClick={() => setFunnel(false)}
-                >
-                  <Server className="size-3.5" />
-                  仅组网
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={funnel ? "default" : "outline"}
-                  className={segmentedClass(funnel)}
-                  aria-pressed={funnel}
-                  onClick={() => setFunnel(true)}
-                >
-                  <Globe2 className="size-3.5" />
-                  公网 Funnel
-                </Button>
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button type="button" disabled={busy} onClick={() => void submit()}>
-                {busy ? <Loader2 className="animate-spin" /> : <Plus />}
-                创建映射
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={busy}
-                onClick={() => setShowAdd(false)}
-              >
-                取消
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
-      ) : null}
+        }
+      />
 
       <Card>
-        <CardHeader className="pb-2">
+        <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <CardTitle className="text-sm">映射列表</CardTitle>
+              <CardTitle>新建反向代理 / 端口转发</CardTitle>
               <CardDescription>
-                {rows.length
-                  ? `共 ${rows.length} 条 · 点击链接可复制或在浏览器打开`
-                  : "还没有映射，点右上角「添加」"}
+                底层使用 <code className="font-mono">--bg --set-path</code> 后台持久化运行，关闭客户端窗口后依然在线。
               </CardDescription>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={busy || !rows.some((r) => !r.funnel)}
-                onClick={() =>
-                  void onReset(false).then(() => load()).catch((e) =>
-                    toast.error(String(e)),
-                  )
-                }
-              >
-                <Trash2 />
-                清除组网
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={busy || !rows.some((r) => r.funnel)}
-                onClick={() =>
-                  void onReset(true).then(() => load()).catch((e) =>
-                    toast.error(String(e)),
-                  )
-                }
-              >
-                <Trash2 />
-                清除公网
-              </Button>
-            </div>
+            <SegmentedControl
+              ariaLabel="暴露范围"
+              value={scope}
+              options={SCOPE_OPTIONS}
+              onChange={handleScopeChange}
+            />
           </div>
         </CardHeader>
-        <CardContent>
-          {rows.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-border px-4 py-12 text-center text-sm text-muted-foreground">
-              <Server className="mx-auto mb-2 size-8 opacity-40" />
-              暂无端口映射。例如把本机 5173 分享给组网同事访问。
-            </div>
-          ) : (
-            <>
-              {/* Desktop table */}
-              <div className="hidden overflow-x-auto rounded-xl border border-border @3xl/serve:block">
-                <table className="w-full min-w-[40rem] text-left text-sm">
-                  <thead className="bg-muted/40 text-[11px] text-muted-foreground">
-                    <tr>
-                      <th className="px-3 py-2.5 font-medium">名称</th>
-                      <th className="px-3 py-2.5 font-medium">监听</th>
-                      <th className="px-3 py-2.5 font-medium">目标地址</th>
-                      <th className="px-3 py-2.5 font-medium">目标端口</th>
-                      <th className="px-3 py-2.5 font-medium">状态</th>
-                      <th className="px-3 py-2.5 font-medium">操作</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map((m) => (
-                      <MappingRow
-                        key={m.id}
-                        m={m}
-                        label={names[m.id] || guessName(m)}
-                        busy={busy}
-                        onRename={async (n) => {
-                          await setServeName(m.id, n);
-                          setNames(await getServeNames());
-                        }}
-                        onCopy={() => void copy(m.url)}
-                        onOpen={() => void openUrl(m.url)}
-                      />
-                    ))}
-                  </tbody>
-                </table>
-              </div>
 
-              {/* Compact cards */}
-              <div className="grid gap-2 @3xl/serve:hidden">
-                {rows.map((m) => (
-                  <MappingCard
-                    key={m.id}
-                    m={m}
-                    label={names[m.id] || guessName(m)}
-                    busy={busy}
-                    onRename={async (n) => {
-                      await setServeName(m.id, n);
-                      setNames(await getServeNames());
-                    }}
-                    onCopy={() => void copy(m.url)}
-                    onOpen={() => void openUrl(m.url)}
-                  />
-                ))}
+        <CardContent className="space-y-4">
+          {isFunnel ? (
+            <div className="flex items-start gap-2.5 rounded-md border border-warning/40 bg-warning-subtle/50 px-3 py-2.5 text-xs text-warning-subtle-foreground">
+              <ShieldAlert className="mt-0.5 size-4 shrink-0 text-warning" />
+              <div className="space-y-0.5 leading-relaxed">
+                <p className="font-semibold">公网暴露安全提示</p>
+                <p>
+                  开启 Funnel 后，互联网上任何知道{" "}
+                  <code className="font-mono">{previewHost}</code>{" "}
+                  的人均可直接访问该本地目标。外部端口仅支持 443 / 8443 / 10000，且须在云端开启 HTTPS 证书与{" "}
+                  <code className="font-mono">funnel</code> 节点属性。
+                </p>
               </div>
-            </>
-          )}
+            </div>
+          ) : null}
+
+          <div className="grid gap-3 @md/page:grid-cols-3">
+            <div className="space-y-1.5">
+              <Label className="text-xs">监听协议</Label>
+              <Select
+                value={protocol}
+                onValueChange={(v) => handleProtocolChange(v as ProtoMode)}
+              >
+                <SelectTrigger className="w-full text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {PROTO_OPTIONS.map((opt) => (
+                    <SelectItem
+                      key={opt.value}
+                      value={opt.value}
+                      disabled={isFunnel && opt.value === "http"}
+                    >
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="serve-listen-port" className="text-xs">
+                外部监听端口 {isFunnel ? "(仅限 443/8443/10000)" : ""}
+              </Label>
+              {isFunnel ? (
+                <Select value={listenPort} onValueChange={setListenPort}>
+                  <SelectTrigger id="serve-listen-port" className="w-full font-mono text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {FUNNEL_PORTS.map((p) => (
+                      <SelectItem key={p} value={p} className="font-mono">
+                        {p}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <Input
+                  id="serve-listen-port"
+                  className="font-mono text-xs"
+                  value={listenPort}
+                  aria-invalid={portInvalid}
+                  placeholder="443"
+                  onChange={(e) => setListenPort(e.target.value)}
+                />
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="serve-mount-path" className="text-xs">
+                URL 挂载路径 {protocol === "tcp" ? "(TCP 模式不适用)" : ""}
+              </Label>
+              <Input
+                id="serve-mount-path"
+                className="font-mono text-xs"
+                disabled={protocol === "tcp"}
+                value={protocol === "tcp" ? "/" : mountPath}
+                placeholder="/ 或 /api"
+                onChange={(e) => setMountPath(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="serve-target" className="text-xs">
+              本机转发目标（本地端口号、http://127.0.0.1:端口 或本地文件夹绝对路径）
+            </Label>
+            <div className="flex flex-wrap gap-2">
+              <Input
+                id="serve-target"
+                className="min-w-60 flex-1 font-mono text-xs"
+                placeholder="例如 3000、http://127.0.0.1:8080 或 D:\Site\dist"
+                value={target}
+                onChange={(e) => setTarget(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void handleCreate();
+                }}
+              />
+              {protocol !== "tcp" ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={async () => {
+                    try {
+                      const dir = await pickDirectory("选择要静态托管的本地文件夹");
+                      if (dir) setTarget(dir);
+                    } catch (e) {
+                      toast.error(e instanceof Error ? e.message : String(e));
+                    }
+                  }}
+                >
+                  <FolderOpen />
+                  选静态目录
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                size="sm"
+                disabled={busy || !target.trim() || portInvalid}
+                onClick={() => void handleCreate()}
+              >
+                {isFunnel ? <Globe /> : <Lock />}
+                <Plus />
+                发布映射
+              </Button>
+            </div>
+          </div>
+
+          <div className="rounded-md border border-border/70 bg-muted/30 px-3 py-2 font-mono text-[11px] text-muted-foreground">
+            预计访问入口：{" "}
+            <span className="text-foreground">
+              {protocol}://{previewHost}
+              {(protocol === "https" && listenPort === "443") ||
+              (protocol === "http" && listenPort === "80")
+                ? ""
+                : `:${listenPort || "443"}`}
+              {protocol === "tcp"
+                ? ""
+                : mountPath.startsWith("/")
+                  ? mountPath
+                  : `/${mountPath}`}
+            </span>{" "}
+            → <span className="text-foreground">{target || "..."}</span>
+          </div>
         </CardContent>
       </Card>
-    </div>
-  );
-}
 
-function guessName(m: ServeMappingView) {
-  if (m.path && m.path !== "/") return m.path.replace(/^\//, "") || m.path;
-  if (m.targetPort && m.targetPort !== "—") return `port-${m.targetPort}`;
-  return m.host.split(".")[0] || "服务";
-}
-
-function Field({
-  label,
-  children,
-}: {
-  label: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className="space-y-1.5">
-      <Label className="text-xs text-muted-foreground">{label}</Label>
-      {children}
-    </div>
-  );
-}
-
-function StatusBadge({ m }: { m: ServeMappingView }) {
-  return (
-    <Badge
-      variant="outline"
-      className={cn(
-        m.funnel
-          ? "border-violet-500/40 bg-violet-500/10 text-violet-800 dark:text-violet-200"
-          : "border-teal-500/40 bg-teal-500/10 text-teal-800 dark:text-teal-200",
-      )}
-    >
-      {m.kind}
-      {m.funnel ? " · 已开放" : " · 运行中"}
-    </Badge>
-  );
-}
-
-function MappingRow({
-  m,
-  label,
-  busy,
-  onRename,
-  onCopy,
-  onOpen,
-}: {
-  m: ServeMappingView;
-  label: string;
-  busy: boolean;
-  onRename: (n: string) => Promise<void>;
-  onCopy: () => void;
-  onOpen: () => void;
-}) {
-  return (
-    <tr className="border-t border-border/70">
-      <td className="px-3 py-3">
-        <input
-          className="w-full min-w-[6rem] rounded-md border border-transparent bg-transparent px-1 py-0.5 font-medium outline-none hover:border-border focus:border-ring"
-          defaultValue={label}
-          disabled={busy}
-          onBlur={(e) => {
-            const v = e.target.value.trim();
-            if (v && v !== label) void onRename(v);
-          }}
-        />
-        <div className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">
-          {m.url}
-        </div>
-      </td>
-      <td className="px-3 py-3 tabular-nums">
-        {m.listenPort}
-        <div className="text-[10px] text-muted-foreground">{m.path}</div>
-      </td>
-      <td className="px-3 py-3 font-mono text-xs">{m.targetHost}</td>
-      <td className="px-3 py-3 tabular-nums">{m.targetPort}</td>
-      <td className="px-3 py-3">
-        <StatusBadge m={m} />
-      </td>
-      <td className="px-3 py-3">
-        <div className="flex items-center gap-1">
-          <Switch checked disabled aria-label="映射已启用" />
-          <Button type="button" size="icon-sm" variant="ghost" onClick={onCopy}>
-            <Copy />
-          </Button>
-          <Button type="button" size="icon-sm" variant="ghost" onClick={onOpen}>
-            <ExternalLink />
-          </Button>
-        </div>
-      </td>
-    </tr>
-  );
-}
-
-function MappingCard({
-  m,
-  label,
-  busy,
-  onRename,
-  onCopy,
-  onOpen,
-}: {
-  m: ServeMappingView;
-  label: string;
-  busy: boolean;
-  onRename: (n: string) => Promise<void>;
-  onCopy: () => void;
-  onOpen: () => void;
-}) {
-  return (
-    <div className="rounded-xl border border-border bg-card px-3 py-3">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <input
-            className="w-full rounded-md border border-transparent bg-transparent text-sm font-medium outline-none hover:border-border focus:border-ring"
-            defaultValue={label}
-            disabled={busy}
-            onBlur={(e) => {
-              const v = e.target.value.trim();
-              if (v && v !== label) void onRename(v);
-            }}
-          />
-          <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
-            {m.url}
-          </p>
-        </div>
-        <StatusBadge m={m} />
-      </div>
-      <div className="mt-2 grid grid-cols-3 gap-2 text-[11px] text-muted-foreground">
-        <div>
-          <div className="text-[10px]">监听</div>
-          <div className="font-medium text-foreground tabular-nums">
-            {m.listenPort}
-            {m.path !== "/" ? ` ${m.path}` : ""}
-          </div>
-        </div>
-        <div>
-          <div className="text-[10px]">目标</div>
-          <div className="truncate font-medium text-foreground">
-            {m.targetHost}
-          </div>
-        </div>
-        <div>
-          <div className="text-[10px]">端口</div>
-          <div className="font-medium text-foreground tabular-nums">
-            {m.targetPort}
-          </div>
-        </div>
-      </div>
-      <div className="mt-2 flex gap-1">
-        <Button type="button" size="sm" variant="outline" onClick={onCopy}>
-          <Copy />
-          复制链接
-        </Button>
-        <Button type="button" size="sm" variant="outline" onClick={onOpen}>
-          <ExternalLink />
-          打开
-        </Button>
-      </div>
-    </div>
+      <ServeMappingList
+        view={view}
+        names={names}
+        busy={busy}
+        onSaveName={async (id, alias) => {
+          await setServeName(id, alias);
+          setNames(await getServeNames());
+          toast.success("已更新映射备注名");
+        }}
+        onRemove={async (lp, proto, p, fn) => {
+          await onRemove(lp, proto, p, fn);
+          await reload();
+        }}
+        onReset={async (fn) => {
+          await onReset(fn);
+          await reload();
+        }}
+      />
+    </PageContainer>
   );
 }

@@ -10,11 +10,20 @@ export type ErrorReportInput = {
   extra?: Record<string, string | number | boolean | null | undefined>;
 };
 
-/** Structured dump for pasting into ChatGPT / Cursor / etc. */
+/** 敏感字段脱敏：掩码一次性认证 URL 参数、API 密钥、邮箱与公网端点（符合 AGENTS.md §1.4） */
+export function redactDiagnosticText(raw: string): string {
+  if (!raw) return "";
+  return raw
+    .replace(/(https?:\/\/[^\s?]+)\?[^\s]+/gi, "$1?[AUTH_QUERY_REDACTED]")
+    .replace(/tskey-[a-z0-9-]+/gi, "tskey-[REDACTED]")
+    .replace(/([a-zA-Z0-9._%+-])[a-zA-Z0-9._%+-]*@([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/g, "$1***@$2")
+    .replace(/nodekey:[0-9a-f]{12}[0-9a-f]+/gi, (m) => `${m.slice(0, 20)}…`);
+}
+
 export function buildAiErrorReport(input: ErrorReportInput): string {
   const {
     title = "TailCN 运行错误",
-    message,
+    message = "",
     page = "—",
     action = "—",
     kernel,
@@ -22,29 +31,36 @@ export function buildAiErrorReport(input: ErrorReportInput): string {
     extra,
   } = input;
 
+  const isWin =
+    typeof navigator !== "undefined" && /windows/i.test(navigator.userAgent);
+
   const lines: string[] = [
-    "## TailCN 报错（请整段复制给 AI）",
+    "## TailCN 诊断报告（已自动脱敏敏感令牌）",
     "",
     `- 时间：${new Date().toISOString()}`,
     `- 标题：${title}`,
     `- 页面：${page}`,
     `- 操作：${action}`,
-    `- 用户代理：${typeof navigator !== "undefined" ? navigator.userAgent : "—"}`,
+    `- 环境：${typeof navigator !== "undefined" ? navigator.userAgent : "—"}`,
     "",
-    "### 错误原文",
+    "### 错误摘要",
     "```",
-    message.trim() || "(空)",
+    redactDiagnosticText((message || "").trim()) || "(空)",
     "```",
     "",
     "### 本机组网状态",
     `- backendState：${status?.backendState ?? "无"}`,
+    `- ipcSource：${status?.source || "—"}`,
     `- selfHost：${status?.selfHost || "—"}`,
     `- version：${status?.version?.split("\n")[0] || "—"}`,
     `- onlinePeers：${status?.pathSummary?.online ?? "—"}`,
     "",
-    "### 内嵌内核",
+    "### 内嵌内核自检",
     `- ready：${kernel?.ready ?? "—"}`,
     `- bundled：${kernel?.bundled ?? "—"}`,
+    `- wintunPresent：${kernel?.wintunPresent ?? "—"}`,
+    `- firewallReady：${kernel?.firewallReady ?? "—"}`,
+    `- localApiFast：${kernel?.localApiFast ?? "—"}`,
     `- versionFile：${kernel?.versionFile || "—"}`,
     `- cliPath：${kernel?.cliPath || "—"}`,
     `- daemonPath：${kernel?.daemonPath || "—"}`,
@@ -55,7 +71,7 @@ export function buildAiErrorReport(input: ErrorReportInput): string {
   ];
 
   if (extra && Object.keys(extra).length) {
-    lines.push("### 附加信息");
+    lines.push("### 附加上下文");
     for (const [k, v] of Object.entries(extra)) {
       lines.push(`- ${k}：${v ?? "—"}`);
     }
@@ -63,10 +79,14 @@ export function buildAiErrorReport(input: ErrorReportInput): string {
   }
 
   lines.push(
-    "### 请 AI 重点排查",
-    "1. Windows 服务 Tailscale 是否安装/启动，映像路径是否指向 TailCN\\kernel\\tailscaled.exe",
-    "2. 是否缺少 wintun.dll、权限/UAC、与官方客户端服务冲突",
-    "3. 根据错误原文给出可执行的修复步骤（中文）",
+    "### 建议重点核查",
+    isWin
+      ? "1. Windows 服务 Tailscale 是否已启动且映像路径指向 TailCN\\kernel\\tailscaled.exe"
+      : "1. 本机 tailscaled 守护进程与 Unix Socket (/var/run/tailscale/tailscaled.sock) 是否就绪",
+    isWin
+      ? "2. wintun.dll 是否完整、防火墙 UDP 41641 入站规则是否放行、是否被安全软件拦截"
+      : "2. 当前登录用户是否具备操作 tailscaled 的权限（如 --operator=$USER）",
+    "3. 根据错误原文给出可立即执行的中文修复步骤",
     "",
   );
 

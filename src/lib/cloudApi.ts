@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { load } from "@tauri-apps/plugin-store";
+import { isTauriRuntime } from "@/lib/tailscale";
 
 const STORE = "tailcn-settings.json";
 
@@ -11,9 +12,7 @@ export interface CloudCreds {
   clientId: string;
   clientSecret: string;
   tailnet: string;
-  /** Space-delimited OAuth scopes (optional). */
   scopes: string;
-  /** Space-delimited OAuth tags (for devices:core / auth_keys). */
   tags: string;
 }
 
@@ -92,6 +91,7 @@ export interface CreateAuthKeyRequest {
 }
 
 async function settings() {
+  if (!isTauriRuntime()) return null;
   return load(STORE, { defaults: {}, autoSave: true });
 }
 
@@ -115,21 +115,27 @@ export function credsReady(c: CloudCreds): boolean {
 }
 
 export async function getCloudCreds(): Promise<CloudCreds> {
-  const s = await settings();
-  const mode = ((await s.get<string>("apiAuthMode")) as AuthMode) || "token";
-  return {
-    mode: mode === "oauth" ? "oauth" : "token",
-    token: (await s.get<string>("apiToken")) ?? "",
-    clientId: (await s.get<string>("oauthClientId")) ?? "",
-    clientSecret: (await s.get<string>("oauthClientSecret")) ?? "",
-    tailnet: (await s.get<string>("apiTailnet")) ?? "-",
-    scopes: (await s.get<string>("oauthScopes")) ?? "",
-    tags: (await s.get<string>("oauthTags")) ?? "",
-  };
+  try {
+    const s = await settings();
+    if (!s) return emptyCreds();
+    const mode = ((await s.get<string>("apiAuthMode")) as AuthMode) || "token";
+    return {
+      mode: mode === "oauth" ? "oauth" : "token",
+      token: (await s.get<string>("apiToken")) ?? "",
+      clientId: (await s.get<string>("oauthClientId")) ?? "",
+      clientSecret: (await s.get<string>("oauthClientSecret")) ?? "",
+      tailnet: (await s.get<string>("apiTailnet")) ?? "-",
+      scopes: (await s.get<string>("oauthScopes")) ?? "",
+      tags: (await s.get<string>("oauthTags")) ?? "",
+    };
+  } catch {
+    return emptyCreds();
+  }
 }
 
 export async function setCloudCreds(creds: CloudCreds): Promise<void> {
   const s = await settings();
+  if (!s) return;
   await s.set("apiAuthMode", creds.mode);
   await s.set("apiToken", creds.token.trim());
   await s.set("oauthClientId", creds.clientId.trim());
@@ -140,7 +146,11 @@ export async function setCloudCreds(creds: CloudCreds): Promise<void> {
 }
 
 export async function clearCloudCreds(): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke("api_clear_cache").catch(() => {});
+  }
   const s = await settings();
+  if (!s) return;
   await s.delete("apiToken");
   await s.delete("oauthClientId");
   await s.delete("oauthClientSecret");
@@ -157,7 +167,7 @@ function args(creds: CloudCreds) {
       token: creds.token,
       clientId: creds.clientId,
       clientSecret: creds.clientSecret,
-      tailnet: creds.tailnet || "-",
+      tailnet: creds.tailnet.trim() || "-",
       scopes: creds.scopes,
       tags: creds.tags,
     },
@@ -185,8 +195,14 @@ export interface ApiCatalogItem {
   path: string;
 }
 
-function pathWithTailnet(creds: CloudCreds, path: string) {
-  return path.replaceAll("{tailnet}", creds.tailnet || "-");
+function encodeTailnetSegment(tailnet: string): string {
+  const t = tailnet.trim();
+  if (!t || t === "-") return "-";
+  return encodeURIComponent(t);
+}
+
+function pathWithTailnet(creds: CloudCreds, path: string): string {
+  return path.replaceAll("{tailnet}", encodeTailnetSegment(creds.tailnet));
 }
 
 export const cloudApi = {

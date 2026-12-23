@@ -1,14 +1,18 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
-  Download,
+  FileArchive,
   FilePlus2,
+  FolderOpen,
   FolderPlus,
-  Loader2,
+  Inbox,
+  RefreshCw,
   Send,
-  Trash2,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { PageContainer, PageHeader } from "@/components/console/PageHeader";
+import { SegmentedControl } from "@/components/console/SegmentedControl";
+import { SettingRow } from "@/components/console/SettingRow";
 import { PeerDeviceGrid } from "@/components/PeerDeviceGrid";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -20,29 +24,35 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   pathBaseName,
   pickDirectory,
   pickFiles,
   pickSendFolder,
 } from "@/lib/desktop";
-import type { PeerView, StatusView } from "@/lib/tailscale";
-import { cn } from "@/lib/utils";
+import {
+  formatBytes,
+  tsApi,
+  type StatusView,
+  type WaitingFileView,
+} from "@/lib/tailscale";
 
-/**
- * Taildrop UI inspired by LocalSend (https://github.com/localsend/localsend):
- * pick files/folders first → tap a nearby (online) peer to send.
- * Transport remains Tailscale `file cp` / `file get`, not LocalSend protocol.
- */
+type QueuedItem = {
+  path: string;
+  isFolder: boolean;
+};
+
+type ConflictStrategy = "rename" | "overwrite" | "skip";
+
+const CONFLICT_OPTIONS: ReadonlyArray<{
+  value: ConflictStrategy;
+  label: string;
+}> = [
+  { value: "rename", label: "重命名保留" },
+  { value: "overwrite", label: "覆盖同名" },
+  { value: "skip", label: "跳过同名" },
+];
+
 export function FilesPage({
   status,
   busy,
@@ -51,339 +61,331 @@ export function FilesPage({
 }: {
   status: StatusView | null;
   busy: boolean;
-  onSend: (paths: string[], target: string) => void;
-  onReceive: (dir: string, conflict: string) => void;
-  onListTargets: () => Promise<string>;
+  onSend: (paths: string[], target: string) => Promise<unknown>;
+  onReceive: (dir: string, conflict: string) => Promise<unknown>;
 }) {
-  const [tab, setTab] = useState("send");
-  const [paths, setPaths] = useState<string[]>([]);
-  const [target, setTarget] = useState("");
-  const [recvDir, setRecvDir] = useState("");
-  const [conflict, setConflict] = useState("rename");
+  const [items, setItems] = useState<QueuedItem[]>([]);
   const [sendingTo, setSendingTo] = useState<string | null>(null);
+  const [recvDir, setRecvDir] = useState("");
+  const [conflict, setConflict] = useState<ConflictStrategy>("rename");
+  const [waiting, setWaiting] = useState<WaitingFileView[]>([]);
+  const [checkingInbox, setCheckingInbox] = useState(false);
+  const [autoReceive, setAutoReceive] = useState(false);
 
-  const peers = status?.peers || [];
+  const loadWaiting = useCallback(async () => {
+    setCheckingInbox(true);
+    try {
+      const list = await tsApi.waitingFiles();
+      setWaiting(list);
+      return list;
+    } catch {
+      return [];
+    } finally {
+      setCheckingInbox(false);
+    }
+  }, []);
 
   useEffect(() => {
-    if (!target && peers.length) {
-      const first = peers.find((p) => p.online);
-      if (first) setTarget(first.hostname || first.dnsName);
-    }
-  }, [peers, target]);
+    void tsApi
+      .defaultDownloadDir()
+      .then((dir) => {
+        if (dir) setRecvDir((cur) => cur || dir);
+      })
+      .catch(() => {});
+    void loadWaiting();
+  }, [loadWaiting]);
 
-  const selectionLabel = useMemo(() => {
-    if (!paths.length) return null;
-    const folders = paths.filter((p) => !/\.[^./\\]+$/.test(pathBaseName(p))).length;
-    // Heuristic only for display; both files and dirs are valid Taildrop paths.
-    return `${paths.length} 项${folders ? `（含文件夹）` : ""}`;
-  }, [paths]);
+  useEffect(() => {
+    if (!autoReceive || !recvDir.trim()) return;
+    const id = window.setInterval(() => {
+      if (document.hidden || busy) return;
+      void (async () => {
+        const list = await loadWaiting();
+        if (list.length > 0) {
+          await onReceive(recvDir.trim(), conflict).catch(() => {});
+          await loadWaiting();
+        }
+      })();
+    }, 12000);
+    return () => window.clearInterval(id);
+  }, [autoReceive, busy, conflict, loadWaiting, onReceive, recvDir]);
 
-  const addPaths = (next: string[]) => {
-    if (!next.length) return;
-    setPaths((prev) => {
-      const set = new Set(prev);
-      for (const p of next) set.add(p);
-      return [...set];
+  const appendItems = (next: QueuedItem[]) => {
+    setItems((prev) => {
+      const seen = new Set(prev.map((x) => x.path));
+      const merged = [...prev];
+      for (const item of next) {
+        if (!seen.has(item.path)) {
+          seen.add(item.path);
+          merged.push(item);
+        }
+      }
+      return merged;
     });
   };
 
-  const sendToPeer = (peer: PeerView) => {
-    const dest = peer.hostname || peer.dnsName;
-    if (!paths.length) {
-      toast.message("请先选择要发送的文件或文件夹");
+  const handlePickFiles = async () => {
+    try {
+      const picked = await pickFiles();
+      if (picked.length) {
+        appendItems(picked.map((path) => ({ path, isFolder: false })));
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const handlePickFolder = async () => {
+    try {
+      const folder = await pickSendFolder();
+      if (folder) {
+        appendItems([{ path: folder, isFolder: true }]);
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const handleSendTo = async (target: string) => {
+    if (!items.length || !target) return;
+    setSendingTo(target);
+    try {
+      await onSend(
+        items.map((x) => x.path),
+        target,
+      );
+      setItems([]);
+    } catch {
+      /* 错误已在全局 runAction 处理并展示 */
+    } finally {
+      setSendingTo(null);
+    }
+  };
+
+  const handleReceiveNow = async () => {
+    if (!recvDir.trim()) {
+      toast.error("请先选择本机保存目录");
       return;
     }
-    setTarget(dest);
-    setSendingTo(dest);
     try {
-      onSend(paths, dest);
-    } finally {
-      window.setTimeout(() => setSendingTo(null), 800);
+      await onReceive(recvDir.trim(), conflict);
+      await loadWaiting();
+    } catch {
+      /* handled by runAction */
     }
   };
 
   return (
-    <div className="@container/files mx-auto max-w-4xl space-y-4 motion-safe:animate-fade-in">
-      <header>
-        <h1 className="text-xl font-semibold tracking-tight">文件传输</h1>
-        <p className="text-sm text-muted-foreground">
-          交互参考开源{" "}
-          <span className="font-medium text-foreground">LocalSend</span>
-          ：先选内容，再点组网内在线设备。底层仍是 Tailscale 文件投递（Taildrop）。
-        </p>
-      </header>
+    <PageContainer>
+      <PageHeader
+        title="文件快传"
+        badge={<Badge variant="info">Taildrop 点对点加密传输</Badge>}
+        description="向同一账号名下的在线个人设备直传文件；选择文件夹时将由客户端在本地自动打包为 .zip 后投递。"
+      />
 
-      <Tabs value={tab} onValueChange={setTab}>
-        <TabsList>
-          <TabsTrigger value="send">发送</TabsTrigger>
-          <TabsTrigger value="receive">接收</TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="send" className="space-y-4">
-          {paths.length === 0 ? (
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-sm">选择要发送的内容</CardTitle>
-                <CardDescription>
-                  像 LocalSend 一样先选文件或整个文件夹，再点下方设备
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <div className="grid gap-3 @sm/files:grid-cols-2">
-                  <PickTile
-                    icon={<FilePlus2 className="size-6" />}
-                    title="选择文件"
-                    desc="可多选任意类型"
-                    disabled={busy}
-                    onClick={() =>
-                      void pickFiles()
-                        .then(addPaths)
-                        .catch((e) => toast.error(String(e)))
-                    }
-                  />
-                  <PickTile
-                    icon={<FolderPlus className="size-6" />}
-                    title="选择文件夹"
-                    desc="整夹发送，保留目录结构"
-                    disabled={busy}
-                    onClick={() =>
-                      void pickSendFolder()
-                        .then((d) => {
-                          if (d) addPaths([d]);
-                        })
-                        .catch((e) => toast.error(String(e)))
-                    }
-                  />
-                </div>
-              </CardContent>
-            </Card>
-          ) : (
-            <Card>
-              <CardHeader className="pb-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <CardTitle className="text-sm">已选内容</CardTitle>
-                    <CardDescription>{selectionLabel}</CardDescription>
-                  </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setPaths([])}
-                  >
-                    <X />
-                    清空
-                  </Button>
-                </div>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <ul className="max-h-40 space-y-1.5 overflow-auto rounded-lg border border-border/80 bg-muted/20 p-2">
-                  {paths.map((p) => (
-                    <li
-                      key={p}
-                      className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted/50"
-                    >
-                      <span className="min-w-0 flex-1 truncate font-medium">
-                        {pathBaseName(p)}
-                      </span>
-                      <span className="hidden max-w-[40%] truncate font-mono text-[10px] text-muted-foreground @md/files:inline">
-                        {p}
-                      </span>
-                      <Button
-                        type="button"
-                        size="icon-xs"
-                        variant="ghost"
-                        aria-label="移除"
-                        onClick={() =>
-                          setPaths((prev) => prev.filter((x) => x !== p))
-                        }
-                      >
-                        <Trash2 />
-                      </Button>
-                    </li>
-                  ))}
-                </ul>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={busy}
-                    onClick={() =>
-                      void pickFiles()
-                        .then(addPaths)
-                        .catch((e) => toast.error(String(e)))
-                    }
-                  >
-                    <FilePlus2 />
-                    添加文件
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={busy}
-                    onClick={() =>
-                      void pickSendFolder()
-                        .then((d) => {
-                          if (d) addPaths([d]);
-                        })
-                        .catch((e) => toast.error(String(e)))
-                    }
-                  >
-                    <FolderPlus />
-                    添加文件夹
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
-          <Card>
-            <CardHeader className="pb-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <CardTitle className="text-sm">附近设备</CardTitle>
-                <Badge variant="outline">
-                  {peers.filter((p) => p.online).length} 台在线
-                </Badge>
-              </div>
+      <Card>
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <CardTitle>第 1 步 · 选择待发文件或文件夹</CardTitle>
               <CardDescription>
-                点设备即可发送（需双方 Tailscale 已登录且在线）
+                支持多文件合并投递；文件夹将在临时目录打包为无损 ZIP 后传输，突破原生 CLI 仅限单文件的限制。
               </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <PeerDeviceGrid
-                peers={peers}
-                selected={target}
-                onSelect={sendToPeer}
-                actionHint={
-                  paths.length
-                    ? "点选一台设备开始发送"
-                    : "先在上方选择文件或文件夹"
-                }
-              />
-              <div className="flex flex-wrap items-end gap-2 border-t border-border/60 pt-3">
-                <div className="min-w-[10rem] flex-1 space-y-1">
-                  <Label className="text-xs text-muted-foreground">
-                    或手动填写目标
-                  </Label>
-                  <Input
-                    value={target}
-                    onChange={(e) => setTarget(e.target.value)}
-                    placeholder="主机名 / MagicDNS"
-                  />
-                </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => void handlePickFiles()}
+              >
+                <FilePlus2 />
+                添加文件
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => void handlePickFolder()}
+              >
+                <FolderPlus />
+                添加文件夹 (.zip)
+              </Button>
+              {items.length > 0 ? (
                 <Button
                   type="button"
                   size="sm"
-                  disabled={busy || !paths.length || !target.trim()}
-                  onClick={() => onSend(paths, target.trim())}
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => setItems([])}
                 >
-                  {busy || sendingTo ? (
-                    <Loader2 className="animate-spin" />
-                  ) : (
-                    <Send />
-                  )}
-                  发送到此设备
+                  清空 ({items.length})
                 </Button>
-              </div>
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        <TabsContent value="receive" className="space-y-4">
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm">收取发到本机的文件</CardTitle>
-              <CardDescription>
-                对方用 Taildrop 发来后，点下方取回到本地目录（类似 LocalSend
-                的接收保存位置）
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <div className="space-y-1.5">
-                <Label>保存到</Label>
-                <div className="flex flex-wrap gap-2">
-                  <Input
-                    className="min-w-[12rem] flex-1"
-                    value={recvDir}
-                    onChange={(e) => setRecvDir(e.target.value)}
-                    placeholder="例如下载文件夹"
-                  />
-                  <Button
+              ) : null}
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {items.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5 rounded-md border border-border bg-muted/30 p-2.5">
+              {items.map((item) => (
+                <Badge
+                  key={item.path}
+                  variant={item.isFolder ? "info" : "secondary"}
+                  className="max-w-full gap-1.5 py-1 pr-1"
+                >
+                  {item.isFolder ? (
+                    <FileArchive className="size-3 shrink-0" />
+                  ) : null}
+                  <span className="truncate font-mono text-[11px]" title={item.path}>
+                    {pathBaseName(item.path)}
+                    {item.isFolder ? " (自动压缩 .zip)" : ""}
+                  </span>
+                  <button
                     type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={busy}
+                    aria-label={`移除 ${pathBaseName(item.path)}`}
+                    className="cursor-pointer rounded p-0.5 hover:bg-background/60"
                     onClick={() =>
-                      void pickDirectory("选择保存目录")
-                        .then((d) => {
-                          if (d) setRecvDir(d);
-                        })
-                        .catch((e) => toast.error(String(e)))
+                      setItems((cur) => cur.filter((x) => x.path !== item.path))
                     }
                   >
-                    浏览
-                  </Button>
-                </div>
-              </div>
-              <div className="space-y-1.5">
-                <Label>重名时</Label>
-                <Select value={conflict} onValueChange={setConflict}>
-                  <SelectTrigger className="w-full max-w-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="rename">自动重命名（推荐）</SelectItem>
-                    <SelectItem value="overwrite">覆盖</SelectItem>
-                    <SelectItem value="skip">跳过</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <Button
-                type="button"
-                disabled={busy || !recvDir.trim()}
-                onClick={() => onReceive(recvDir.trim(), conflict)}
-              >
-                {busy ? <Loader2 className="animate-spin" /> : <Download />}
-                取回收件箱
-              </Button>
-            </CardContent>
-          </Card>
-        </TabsContent>
-      </Tabs>
-    </div>
-  );
-}
+                    <X className="size-3" />
+                  </button>
+                </Badge>
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-md border border-dashed border-border bg-muted/20 px-4 py-5 text-center text-xs text-muted-foreground">
+              尚未选择待发送内容。点击右上角「添加文件」或「添加文件夹」开始准备。
+            </div>
+          )}
 
-function PickTile({
-  icon,
-  title,
-  desc,
-  disabled,
-  onClick,
-}: {
-  icon: ReactNode;
-  title: string;
-  desc: string;
-  disabled?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={onClick}
-      className={cn(
-        "flex flex-col items-start gap-2 rounded-xl border border-dashed border-border bg-muted/20 px-4 py-5 text-left transition-colors",
-        "hover:border-primary/50 hover:bg-primary/5 disabled:pointer-events-none disabled:opacity-50",
-      )}
-    >
-      <span className="flex size-11 items-center justify-center rounded-full bg-primary/10 text-primary">
-        {icon}
-      </span>
-      <span className="text-sm font-medium">{title}</span>
-      <span className="text-[11px] text-muted-foreground">{desc}</span>
-    </button>
+          <div className="space-y-2 border-t border-border/70 pt-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-foreground">
+                第 2 步 · 点击目标设备立即发送
+              </span>
+              {sendingTo ? (
+                <Badge variant="warning">
+                  <Send className="size-3 animate-pulse" />
+                  正在投递至 {sendingTo}…
+                </Badge>
+              ) : null}
+            </div>
+            <PeerDeviceGrid
+              peers={status?.peers || []}
+              taildropOnly
+              disabled={busy || items.length === 0 || sendingTo !== null}
+              selected={sendingTo || undefined}
+              actionHint={
+                items.length === 0
+                  ? "请先在上方添加至少 1 个文件或文件夹，再点击下方设备卡片发送。"
+                  : "点击任意可用在线设备即刻发起加密传输（带标签的服务器节点与跨账号共享节点受 Tailscale 协议限制不可接收 Taildrop）。"
+              }
+              onSelect={(p) => void handleSendTo(p.dnsName || p.hostname)}
+            />
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <CardTitle>本机收件箱</CardTitle>
+              <Badge variant={waiting.length > 0 ? "success" : "neutral"}>
+                {waiting.length > 0 ? `${waiting.length} 个待收文件` : "暂无待收"}
+              </Badge>
+            </div>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              loading={checkingInbox}
+              onClick={() => void loadWaiting()}
+            >
+              <RefreshCw />
+              检查待收队列
+            </Button>
+          </div>
+          <CardDescription>
+            其他设备发往本机的文件会暂存在组网服务收件队列中，点击「立即落盘收取」或开启自动收取即可写入指定目录。
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3.5">
+          {waiting.length > 0 ? (
+            <div className="divide-y divide-border rounded-md border border-border bg-muted/25">
+              {waiting.map((f) => (
+                <div
+                  key={f.name}
+                  className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
+                >
+                  <span className="flex items-center gap-2 truncate font-mono font-medium">
+                    <Inbox className="size-3.5 shrink-0 text-primary" />
+                    {f.name}
+                  </span>
+                  <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
+                    {formatBytes(f.size)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              className="min-w-60 flex-1 font-mono text-xs"
+              placeholder="选择接收文件的本机文件夹路径"
+              value={recvDir}
+              onChange={(e) => setRecvDir(e.target.value)}
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={async () => {
+                try {
+                  const d = await pickDirectory("选择 Taildrop 收件保存目录");
+                  if (d) setRecvDir(d);
+                } catch (e) {
+                  toast.error(e instanceof Error ? e.message : String(e));
+                }
+              }}
+            >
+              <FolderOpen />
+              浏览目录
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={busy || !recvDir.trim()}
+              onClick={() => void handleReceiveNow()}
+            >
+              立即落盘收取
+            </Button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-muted-foreground">同名文件冲突策略</span>
+            <SegmentedControl
+              ariaLabel="同名文件冲突策略"
+              value={conflict}
+              options={CONFLICT_OPTIONS}
+              onChange={setConflict}
+            />
+          </div>
+
+          <SettingRow
+            label="窗口在前台时自动落盘收取"
+            description="开启后每 12 秒检查一次待收队列，发现新文件自动写入上方保存目录。注意：若目标 Windows 开启了「无人值守运行」且当前无用户登录桌面，系统级 Session 0 服务会暂存文件直至用户会话提取。"
+            checked={autoReceive}
+            disabled={!recvDir.trim()}
+            onChange={setAutoReceive}
+          />
+        </CardContent>
+      </Card>
+    </PageContainer>
   );
 }
