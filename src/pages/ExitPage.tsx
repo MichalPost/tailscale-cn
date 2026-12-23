@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
-import { Compass, ListFilter, Sparkles, XCircle } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Compass, ListFilter, MapPin, Sparkles, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { ConsoleOutput } from "@/components/console/ConsoleOutput";
+import { IpForwardBanner } from "@/components/console/IpForwardBanner";
 import { PageContainer, PageHeader } from "@/components/console/PageHeader";
 import { PathBadge } from "@/components/console/PathBadge";
 import { SettingRow } from "@/components/console/SettingRow";
@@ -15,9 +16,9 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import {
+  primaryPeerIp,
   resolveExitNodeDisplay,
   tsApi,
-  type IpForwardHint,
   type PeerView,
   type StatusView,
 } from "@/lib/tailscale";
@@ -54,17 +55,6 @@ export function ExitPage({
   const [listLoading, setListLoading] = useState(false);
   const [listOut, setListOut] = useState("");
   const [listErr, setListErr] = useState(false);
-
-  const [forwardHint, setForwardHint] = useState<IpForwardHint | null>(null);
-
-  useEffect(() => {
-    if (status?.prefs.advertiseExitNode) {
-      void tsApi
-        .ipForwardHint()
-        .then(setForwardHint)
-        .catch(() => setForwardHint(null));
-    }
-  }, [status?.prefs.advertiseExitNode]);
 
   const handleSuggest = async () => {
     setSuggestLoading(true);
@@ -104,7 +94,7 @@ export function ExitPage({
     <PageContainer>
       <PageHeader
         title="出口节点"
-        description="选用组网内设备接管本机互联网出口流量，或将本机共享为出口节点（注：官方商业 Mullvad 位置节点不在开源内核范围内）"
+        description="选用组网内设备接管本机互联网出口流量，或将本机共享为出口网关（支持一键自动配置 Windows IP 转发）。"
       />
 
       <Card>
@@ -137,7 +127,6 @@ export function ExitPage({
         <CardContent className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
             <Button
-              type="button"
               size="sm"
               variant="outline"
               disabled={busy || !currentRaw}
@@ -147,27 +136,24 @@ export function ExitPage({
               清除出口
             </Button>
             <Button
-              type="button"
               size="sm"
               variant="secondary"
               disabled={busy || candidates.length === 0}
               onClick={() => onSetExit("auto:any")}
             >
               <Compass />
-              自动选择出口
+              自动选择最优出口
             </Button>
             <Button
-              type="button"
               size="sm"
               variant="outline"
               loading={suggestLoading}
               onClick={() => void handleSuggest()}
             >
               {!suggestLoading ? <Sparkles /> : null}
-              智能推荐出口
+              智能延迟推荐
             </Button>
             <Button
-              type="button"
               size="sm"
               variant="outline"
               loading={listLoading}
@@ -188,12 +174,11 @@ export function ExitPage({
               </div>
               {suggestedPeer ? (
                 <Button
-                  type="button"
                   size="xs"
                   disabled={busy || suggestedPeer.exitNode}
                   onClick={() =>
                     onSetExit(
-                      suggestedPeer.ips[0] ||
+                      primaryPeerIp(suggestedPeer) ||
                         suggestedPeer.dnsName ||
                         suggestedPeer.hostname,
                     )
@@ -209,7 +194,7 @@ export function ExitPage({
 
           <SettingRow
             label="允许访问本机局域网"
-            description="使用远端出口节点上网时，仍允许访问本机所在局域网的打印机、NAS 与路由器"
+            description="使用远端出口节点上网时，仍允许直接访问本机所在局域网的打印机、NAS 与本地路由器"
             checked={!!status?.prefs.exitNodeAllowLanAccess}
             disabled={busy}
             onChange={onLan}
@@ -229,51 +214,64 @@ export function ExitPage({
 
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle>可选出口节点</CardTitle>
+          <CardTitle>可选出口节点 ({candidates.length})</CardTitle>
           <CardDescription>
-            组网内已开启出口能力且经管理后台批准的设备（与系统托盘子菜单实时同步）
+            组网内已宣告出口能力且经管理后台批准的设备（与系统托盘菜单实时联动）
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-2">
           {candidates.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-border bg-muted/20 px-4 py-8 text-center text-xs text-muted-foreground">
-              组网内暂无可用出口节点。可在另一台设备上开启「将本机设为出口节点」，并在网页管理后台批准后使用。
+            <div className="rounded-lg border border-dashed border-border bg-muted/20 px-4 py-8 text-center text-xs leading-relaxed text-muted-foreground">
+              组网内暂无可用出口节点。可在另一台设备上开启下方「将本机设为出口节点」，并在「云端管理 → 设备治理」批准后使用。
             </div>
           ) : (
-            candidates.map((p, idx) => (
-              <div
-                key={p.id || p.dnsName || idx}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-card px-3.5 py-2.5"
-              >
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-semibold text-foreground">
-                      {p.hostname || p.dnsName}
-                    </span>
-                    <Badge variant={p.online ? "success" : "neutral"}>
-                      {p.online ? "在线" : "离线"}
-                    </Badge>
-                    <PathBadge kind={p.pathKind} />
-                    {p.exitNode ? <Badge variant="default">当前出口</Badge> : null}
-                  </div>
-                  <p className="font-mono text-xs text-muted-foreground tabular-nums">
-                    {p.ips.join(" · ") || "无 IP"}
-                    {p.os ? ` · ${p.os}` : ""}
-                  </p>
-                </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={p.exitNode ? "secondary" : "default"}
-                  disabled={busy || !p.online || p.exitNode}
-                  onClick={() =>
-                    onSetExit(p.ips[0] || p.dnsName || p.hostname)
-                  }
+            candidates.map((p, idx) => {
+              const loc =
+                p.location && (p.location.country || p.location.city)
+                  ? [p.location.country, p.location.city].filter(Boolean).join(" · ")
+                  : "";
+              return (
+                <div
+                  key={p.id || p.dnsName || idx}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-card px-3.5 py-2.5"
                 >
-                  {p.exitNode ? "当前出口" : "设为出口"}
-                </Button>
-              </div>
-            ))
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-semibold text-foreground">
+                        {p.hostname || p.dnsName}
+                      </span>
+                      <Badge variant={p.online ? "success" : "neutral"}>
+                        {p.online ? "在线" : "离线"}
+                      </Badge>
+                      <PathBadge kind={p.pathKind} />
+                      {loc ? (
+                        <Badge variant="info">
+                          <MapPin />
+                          {loc}
+                        </Badge>
+                      ) : null}
+                      {p.exitNode ? (
+                        <Badge variant="default">当前出口</Badge>
+                      ) : null}
+                    </div>
+                    <p className="font-mono text-xs text-muted-foreground tabular-nums">
+                      {p.ips.join(" · ") || "无 IP"}
+                      {p.os ? ` · ${p.os}` : ""}
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant={p.exitNode ? "secondary" : "default"}
+                    disabled={busy || !p.online || p.exitNode}
+                    onClick={() =>
+                      onSetExit(primaryPeerIp(p) || p.dnsName || p.hostname)
+                    }
+                  >
+                    {p.exitNode ? "当前出口" : "设为出口"}
+                  </Button>
+                </div>
+              );
+            })
           )}
         </CardContent>
       </Card>
@@ -282,36 +280,18 @@ export function ExitPage({
         <CardHeader className="pb-2">
           <CardTitle>本机共享为出口节点</CardTitle>
           <CardDescription>
-            允许组网内其它设备通过本机网络访问互联网（开启后需在系统开启 IP 转发并在管理后台批准）
+            允许组网内其它设备通过本机网络访问互联网；开启后如未启用 Windows IP 转发，可一键自动修复。
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
           <SettingRow
             label="将本机设为出口节点"
-            description="对应 advertise-exit-node；关闭后其它设备将无法继续经由本机出网"
+            description="对应 advertise-exit-node；开启后需在「云端管理 → 设备治理」批准出口路由"
             checked={!!status?.prefs.advertiseExitNode}
             disabled={busy}
             onChange={onAdvertise}
           />
-
-          {status?.prefs.advertiseExitNode && forwardHint ? (
-            <div
-              className={
-                forwardHint.ok
-                  ? "rounded-md border border-success/35 bg-success-subtle px-3 py-2 text-xs text-success"
-                  : "rounded-md border border-warning/40 bg-warning-subtle px-3 py-2 text-xs text-warning"
-              }
-            >
-              <p className="font-medium text-foreground">{forwardHint.detail}</p>
-              {forwardHint.steps.length > 0 ? (
-                <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-muted-foreground">
-                  {forwardHint.steps.map((s) => (
-                    <li key={s}>{s}</li>
-                  ))}
-                </ul>
-              ) : null}
-            </div>
-          ) : null}
+          <IpForwardBanner active={!!status?.prefs.advertiseExitNode} />
         </CardContent>
       </Card>
     </PageContainer>

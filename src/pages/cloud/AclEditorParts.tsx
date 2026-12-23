@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Plus, Trash2, X } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
+import { RemovableTag } from "@/components/console/ActionPrimitives";
 import { InlineConfirmButton } from "@/components/console/InlineConfirmButton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -12,6 +13,7 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Hint } from "@/components/ui/tooltip";
 import {
   PORT_HINTS,
   TARGET_HINTS,
@@ -53,18 +55,13 @@ export function ChipInput({
           <span className="text-xs text-muted-foreground">尚未填写条目</span>
         ) : (
           values.map((v) => (
-            <Badge key={v} variant="secondary" className="gap-1 pr-1 font-mono">
-              <span title={targetHintLabel(v)}>{v}</span>
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={() => onChange(values.filter((x) => x !== v))}
-                aria-label={`移除 ${v}`}
-                className="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-background/70 hover:text-foreground disabled:pointer-events-none"
-              >
-                <X className="size-3" />
-              </button>
-            </Badge>
+            <RemovableTag
+              key={v}
+              label={v}
+              hint={targetHintLabel(v)}
+              disabled={disabled}
+              onRemove={() => onChange(values.filter((x) => x !== v))}
+            />
           ))
         )}
       </div>
@@ -84,7 +81,6 @@ export function ChipInput({
           }}
         />
         <Button
-          type="button"
           size="xs"
           variant="outline"
           disabled={disabled || !draft.trim()}
@@ -97,24 +93,23 @@ export function ChipInput({
       {hints?.length ? (
         <div className="flex flex-wrap gap-1">
           {hints.map((h) => (
-            <Button
-              key={`${h.value}:${h.label}`}
-              type="button"
-              variant="outline"
-              size="xs"
-              disabled={disabled}
-              className="h-6 border-dashed px-2 text-[11px] font-normal text-muted-foreground"
-              title={h.value}
-              onClick={() => {
-                if (h.value.endsWith(":")) {
-                  setDraft(h.value);
-                  return;
-                }
-                add(h.value);
-              }}
-            >
-              + {h.label}
-            </Button>
+            <Hint key={`${h.value}:${h.label}`} content={h.value}>
+              <Button
+                variant="outline"
+                size="xs"
+                disabled={disabled}
+                className="h-6 border-dashed px-2 text-[11px] font-normal text-muted-foreground"
+                onClick={() => {
+                  if (h.value.endsWith(":")) {
+                    setDraft(h.value);
+                    return;
+                  }
+                  add(h.value);
+                }}
+              >
+                + {h.label}
+              </Button>
+            </Hint>
           ))}
         </div>
       ) : null}
@@ -177,7 +172,7 @@ export function NamedListEditor({
                 values={members}
                 disabled={disabled}
                 placeholder="成员邮箱、group:组名 或 autogroup:admin"
-                onChange={(list) => onChange({ ...map, [k]: list })}
+                onChange={(list: string[]) => onChange({ ...map, [k]: list })}
               />
             </div>
           ))
@@ -192,7 +187,6 @@ export function NamedListEditor({
             onChange={(e) => setName(e.target.value)}
           />
           <Button
-            type="button"
             size="sm"
             disabled={disabled || !name.trim()}
             onClick={() => {
@@ -228,7 +222,9 @@ export function HostsEditor({
     <Card>
       <CardHeader>
         <CardTitle>主机与网段别名 (Hosts)</CardTitle>
-        <CardDescription>为固定 IP 或 CIDR 网段定义可读别名，便于在授权规则中直接引用。</CardDescription>
+        <CardDescription>
+          为固定 IP 或 CIDR 网段定义可读别名，便于在授权规则中直接引用。
+        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-2.5">
         {entries.length === 0 ? (
@@ -276,7 +272,6 @@ export function HostsEditor({
             onChange={(e) => setAddr(e.target.value)}
           />
           <Button
-            type="button"
             size="sm"
             disabled={disabled || !name.trim() || !addr.trim()}
             onClick={() => {
@@ -328,7 +323,7 @@ export function GrantCard({
           disabled={disabled}
           hints={TARGET_HINTS}
           placeholder="如 group:dev 或 user@example.com"
-          onChange={(src) => onChange({ ...grant, src })}
+          onChange={(src: string[]) => onChange({ ...grant, src })}
         />
       </div>
       <div className="space-y-1.5">
@@ -338,7 +333,7 @@ export function GrantCard({
           disabled={disabled}
           hints={TARGET_HINTS}
           placeholder="如 tag:server 或 *"
-          onChange={(dst) => onChange({ ...grant, dst })}
+          onChange={(dst: string[]) => onChange({ ...grant, dst })}
         />
       </div>
       <div className="space-y-1.5">
@@ -348,7 +343,7 @@ export function GrantCard({
           disabled={disabled}
           hints={PORT_HINTS}
           placeholder="如 tcp:443、udp:53 或 *"
-          onChange={(ip) => onChange({ ...grant, ip })}
+          onChange={(ip: string[]) => onChange({ ...grant, ip })}
         />
       </div>
     </div>
@@ -388,7 +383,7 @@ export function AclRuleCard({
           values={rule.src}
           disabled={disabled}
           hints={TARGET_HINTS}
-          onChange={(src) => onChange({ ...rule, src })}
+          onChange={(src: string[]) => onChange({ ...rule, src })}
         />
       </div>
       <div className="space-y-1.5">
@@ -397,7 +392,7 @@ export function AclRuleCard({
           values={rule.dst}
           disabled={disabled}
           placeholder="如 tag:web:443 或 *:*"
-          onChange={(dst) => onChange({ ...rule, dst })}
+          onChange={(dst: string[]) => onChange({ ...rule, dst })}
         />
       </div>
     </div>
@@ -437,7 +432,7 @@ export function SshCard({
           values={rule.src}
           disabled={disabled}
           hints={TARGET_HINTS}
-          onChange={(src) => onChange({ ...rule, src })}
+          onChange={(src: string[]) => onChange({ ...rule, src })}
         />
       </div>
       <div className="space-y-1.5">
@@ -446,7 +441,7 @@ export function SshCard({
           values={rule.dst}
           disabled={disabled}
           hints={TARGET_HINTS}
-          onChange={(dst) => onChange({ ...rule, dst })}
+          onChange={(dst: string[]) => onChange({ ...rule, dst })}
         />
       </div>
       <div className="space-y-1.5">
@@ -459,7 +454,7 @@ export function SshCard({
             { value: "root", label: "root" },
             { value: "ubuntu", label: "ubuntu" },
           ]}
-          onChange={(users) => onChange({ ...rule, users })}
+          onChange={(users: string[]) => onChange({ ...rule, users })}
         />
       </div>
     </div>

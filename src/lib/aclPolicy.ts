@@ -31,6 +31,13 @@ export type AclSsh = {
   [key: string]: unknown;
 };
 
+export type AclNodeAttr = {
+  target: string[];
+  attr?: string[];
+  app?: Record<string, unknown>;
+  [key: string]: unknown;
+};
+
 export type AclAutoApprovers = {
   routes?: Record<string, string[]>;
   exitNode?: string[];
@@ -49,7 +56,7 @@ export type AclPolicy = {
   autoApprovers?: AclAutoApprovers;
   tests?: unknown[];
   sshTests?: unknown[];
-  nodeAttrs?: unknown[];
+  nodeAttrs?: AclNodeAttr[];
   postures?: Record<string, string[]>;
   [key: string]: unknown;
 };
@@ -83,7 +90,6 @@ export function hasHujsonComments(input: string): boolean {
   return false;
 }
 
-/** 去掉 HuJSON 注释，保留字符串内容，块注释替换为空格防止 token 粘连，未闭合块注释明确报错 */
 export function stripHujsonComments(input: string): string {
   let out = "";
   let i = 0;
@@ -230,7 +236,6 @@ function asStringList(v: unknown): string[] {
     .filter(Boolean);
 }
 
-/** 规范化并无损保留规则级扩展字段（如 dstPosture、via、app、enforceRecorder 等） */
 function normalizePolicy(p: AclPolicy): AclPolicy {
   const grants = Array.isArray(p.grants)
     ? p.grants.map((g) => {
@@ -271,7 +276,17 @@ function normalizePolicy(p: AclPolicy): AclPolicy {
       }))
     : p.ssh;
 
-  return { ...p, grants, acls, ssh };
+  const nodeAttrs = Array.isArray(p.nodeAttrs)
+    ? p.nodeAttrs.map((na) => ({
+        ...na,
+        target: asStringList((na as AclNodeAttr)?.target),
+        ...((na as AclNodeAttr)?.attr
+          ? { attr: asStringList((na as AclNodeAttr).attr) }
+          : {}),
+      }))
+    : p.nodeAttrs;
+
+  return { ...p, grants, acls, ssh, nodeAttrs };
 }
 
 export const TARGET_HINTS: Array<{ value: string; label: string }> = [
@@ -303,8 +318,10 @@ export function targetHintLabel(v: string): string {
 }
 
 function hasSameGrant(list: AclGrant[], cand: AclGrant): boolean {
-  const sig = JSON.stringify([cand.src, cand.dst, cand.ip || []]);
-  return list.some((g) => JSON.stringify([g.src, g.dst, g.ip || []]) === sig);
+  const sig = JSON.stringify([cand.src, cand.dst, cand.ip || [], cand.app || null]);
+  return list.some(
+    (g) => JSON.stringify([g.src, g.dst, g.ip || [], g.app || null]) === sig,
+  );
 }
 
 export const PRESETS: Array<{
@@ -343,7 +360,7 @@ export const PRESETS: Array<{
   },
   {
     id: "ssh-servers",
-    title: "成员 SSH 登录服务器标签",
+    title: "成员 SSH 登录服务器",
     desc: "放行成员通过 tcp:22 与 Tailscale SSH 访问 tag:server",
     apply: (p) => {
       const curGrants = p.grants || [];
@@ -372,6 +389,52 @@ export const PRESETS: Array<{
           ...(p.tagOwners || {}),
           "tag:server": p.tagOwners?.["tag:server"] || ["autogroup:admin"],
         },
+      };
+    },
+  },
+  {
+    id: "taildrive-enable",
+    title: "一键开通 Taildrive 共享网盘",
+    desc: "在 nodeAttrs 与 grants 中为全员配置 drive:share / drive:access 及读写授权",
+    apply: (p) => {
+      const curAttrs = p.nodeAttrs || [];
+      const driveAttr: AclNodeAttr = {
+        target: ["autogroup:member"],
+        attr: ["drive:share", "drive:access"],
+      };
+      const hasAttr = curAttrs.some((a) =>
+        (a.attr || []).includes("drive:share"),
+      );
+      const curGrants = p.grants || [];
+      const driveGrant: AclGrant = {
+        src: ["autogroup:member"],
+        dst: ["autogroup:member"],
+        app: {
+          "tailscale.com/cap/drive": [{ shares: ["*"], access: "rw" }],
+        },
+      };
+      return {
+        ...p,
+        nodeAttrs: hasAttr ? curAttrs : [...curAttrs, driveAttr],
+        grants: hasSameGrant(curGrants, driveGrant)
+          ? curGrants
+          : [...curGrants, driveGrant],
+      };
+    },
+  },
+  {
+    id: "funnel-enable",
+    title: "一键授权 Funnel 公网暴露",
+    desc: "在 nodeAttrs 中允许成员节点开启 Funnel 公网 TLS 服务映射",
+    apply: (p) => {
+      const curAttrs = p.nodeAttrs || [];
+      if (curAttrs.some((a) => (a.attr || []).includes("funnel"))) return p;
+      return {
+        ...p,
+        nodeAttrs: [
+          ...curAttrs,
+          { target: ["autogroup:member"], attr: ["funnel"] },
+        ],
       };
     },
   },

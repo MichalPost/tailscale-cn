@@ -1,4 +1,4 @@
-import type { KernelInfo, StatusView } from "@/lib/tailscale";
+import type { KernelInfo, StatusView } from "@/lib/tailscaleTypes";
 
 export type ErrorReportInput = {
   title?: string;

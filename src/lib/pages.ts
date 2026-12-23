@@ -1,5 +1,6 @@
 export type PageId =
   | "overview"
+  | "topology"
   | "devices"
   | "exit"
   | "network"

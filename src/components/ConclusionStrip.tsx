@@ -1,5 +1,6 @@
 import { useId, useOptimistic, useTransition } from "react";
 import { ArrowUpRight, RefreshCw } from "lucide-react";
+import { StatusDot, SurfaceAction } from "@/components/console/ActionPrimitives";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -45,7 +46,7 @@ export function ConclusionStrip({
 
   const [optimisticRunning, setOptimisticRunning] = useOptimistic(
     running,
-    (_current, next: boolean) => next,
+    (_current: boolean, next: boolean) => next,
   );
   const [pending, startTransition] = useTransition();
 
@@ -63,40 +64,48 @@ export function ConclusionStrip({
         : "neutral";
 
   return (
-    <div className="@container/strip rounded-lg border border-border bg-card px-4 py-3.5 shadow-2xs">
+    <div className="@container/strip rounded-lg border border-border bg-card px-4 py-3.5 surface-elevated">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="min-w-0 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2 text-sm">
             {onDrillDevices ? (
-              <button
-                type="button"
+              <SurfaceAction
+                hint="点击查看全部在线设备"
                 onClick={() => onDrillDevices("online")}
-                className="inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 font-semibold text-foreground tabular-nums transition-colors hover:bg-muted"
-                title="点击查看在线设备"
+                className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 font-semibold text-foreground tabular-nums transition-colors hover:bg-muted"
               >
+                <StatusDot
+                  tone={optimisticRunning ? "online" : "offline"}
+                  pulse={optimisticRunning}
+                />
                 {online} 台在线
-              </button>
+              </SurfaceAction>
             ) : (
-              <span className="font-semibold tabular-nums">{online} 台在线</span>
+              <span className="inline-flex items-center gap-1.5 font-semibold tabular-nums">
+                <StatusDot
+                  tone={optimisticRunning ? "online" : "offline"}
+                  pulse={optimisticRunning}
+                />
+                {online} 台在线
+              </span>
             )}
 
-            <span className="text-muted-foreground/60">·</span>
+            <span className="text-muted-foreground/50">·</span>
 
             {onDrillDevices ? (
-              <button
-                type="button"
+              <SurfaceAction
+                hint="点击下钻筛选当前走 DERP 中继的节点"
                 onClick={() => onDrillDevices("derp")}
                 className={cn(
-                  "inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 tabular-nums transition-colors",
+                  "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 tabular-nums transition-colors",
                   derp > 0
                     ? "bg-warning-subtle font-semibold text-warning hover:opacity-90"
                     : "text-muted-foreground hover:bg-muted hover:text-foreground",
                 )}
-                title="点击筛选走 DERP 中继的设备"
               >
-                {derp} 条走 DERP
+                {derp} 条走 DERP 中继
                 {derp > 0 ? <ArrowUpRight className="size-3" /> : null}
-              </button>
+              </SurfaceAction>
             ) : (
               <span
                 className={cn(
@@ -104,35 +113,34 @@ export function ConclusionStrip({
                   derp > 0 ? "font-semibold text-warning" : "text-muted-foreground",
                 )}
               >
-                {derp} 条走 DERP
+                {derp} 条走 DERP 中继
               </span>
             )}
 
             {peerRelay > 0 ? (
               <>
-                <span className="text-muted-foreground/60">·</span>
-                <button
-                  type="button"
+                <span className="text-muted-foreground/50">·</span>
+                <SurfaceAction
+                  hint="点击查看走节点中继的设备"
                   onClick={() => onDrillDevices?.("peer-relay")}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded bg-info-subtle px-1.5 py-0.5 text-xs font-medium text-info tabular-nums"
+                  className="inline-flex items-center gap-1 rounded-md bg-info-subtle px-1.5 py-0.5 text-xs font-medium text-info tabular-nums"
                 >
                   {peerRelay} 条节点中继
-                </button>
+                </SurfaceAction>
               </>
             ) : null}
 
-            <span className="text-muted-foreground/60">·</span>
+            <span className="text-muted-foreground/50">·</span>
 
             {onNavigateExit ? (
-              <button
-                type="button"
+              <SurfaceAction
+                hint="点击切换或清除互联网出口节点"
                 onClick={onNavigateExit}
-                className="inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                title="点击管理出口节点"
+                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 出口{" "}
                 <span className="font-medium text-foreground">{exitDisplay}</span>
-              </button>
+              </SurfaceAction>
             ) : (
               <span className="text-muted-foreground">
                 出口{" "}
@@ -140,7 +148,7 @@ export function ConclusionStrip({
               </span>
             )}
 
-            <span className="text-muted-foreground/60">·</span>
+            <span className="text-muted-foreground/50">·</span>
 
             <Badge variant={stateBadgeVariant}>
               本机 {backendStateLabel(backend)}
@@ -155,12 +163,12 @@ export function ConclusionStrip({
                 : backend === "NoState"
                   ? "组网服务已就绪（未连接）。打开右侧「连接」开关即可上线。"
                   : status
-                    ? `${status.selfHost || "本机"} · ${status.selfDns || "未启用 MagicDNS"}${status.selfIps[0] ? ` · ${status.selfIps[0]}` : ""}`
+                    ? `${status.selfHost || "本机"} · ${status.selfDns || "未启用组网 DNS"}${status.selfIps[0] ? ` · ${status.selfIps[0]}` : ""}`
                     : "正在读取本机组网状态…"}
           </p>
         </div>
 
-        <div className="flex shrink-0 items-center gap-3">
+        <div className="flex shrink-0 items-center gap-2.5">
           <div className="flex items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5">
             <Label
               htmlFor={switchId}
@@ -172,13 +180,13 @@ export function ConclusionStrip({
               id={switchId}
               checked={optimisticRunning}
               disabled={daemonDown || needLogin || toggling || pending}
-              onCheckedChange={(want) => {
+              onCheckedChange={(want: boolean) => {
                 startTransition(async () => {
                   setOptimisticRunning(want);
                   try {
                     await onToggle(want);
                   } catch {
-                    /* App 层统一展示错误 Toast，此处捕获避免 Unhandled Rejection */
+                    /* App 层统一展示错误提示 */
                   }
                 });
               }}
@@ -186,7 +194,6 @@ export function ConclusionStrip({
           </div>
 
           <Button
-            type="button"
             size="sm"
             variant="outline"
             loading={refreshing}

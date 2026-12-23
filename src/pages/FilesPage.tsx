@@ -1,18 +1,15 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   FileArchive,
   FilePlus2,
-  FolderOpen,
   FolderPlus,
-  Inbox,
-  RefreshCw,
   Send,
-  X,
+  UploadCloud,
 } from "lucide-react";
 import { toast } from "sonner";
+import { RemovableTag } from "@/components/console/ActionPrimitives";
 import { PageContainer, PageHeader } from "@/components/console/PageHeader";
-import { SegmentedControl } from "@/components/console/SegmentedControl";
-import { SettingRow } from "@/components/console/SettingRow";
 import { PeerDeviceGrid } from "@/components/PeerDeviceGrid";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -23,35 +20,43 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import {
-  pathBaseName,
-  pickDirectory,
-  pickFiles,
-  pickSendFolder,
-} from "@/lib/desktop";
+import { pathBaseName, pickFiles, pickSendFolder } from "@/lib/desktop";
 import {
   formatBytes,
+  isTauriRuntime,
   tsApi,
+  type PathStatView,
+  type PeerView,
   type StatusView,
   type WaitingFileView,
 } from "@/lib/tailscale";
+import { cn } from "@/lib/utils";
+import {
+  TaildropInboxCard,
+  TransferHistoryCard,
+  type ConflictStrategy,
+  type TransferHistoryEntry,
+} from "@/pages/files/InboxAndHistoryCards";
 
 type QueuedItem = {
   path: string;
   isFolder: boolean;
+  sizeBytes?: number;
+  fileCount?: number;
 };
 
-type ConflictStrategy = "rename" | "overwrite" | "skip";
+const HISTORY_KEY = "tailcn-transfer-history-v2";
 
-const CONFLICT_OPTIONS: ReadonlyArray<{
-  value: ConflictStrategy;
-  label: string;
-}> = [
-  { value: "rename", label: "重命名保留" },
-  { value: "overwrite", label: "覆盖同名" },
-  { value: "skip", label: "跳过同名" },
-];
+function loadHistory(): TransferHistoryEntry[] {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.slice(0, 12) : [];
+  } catch {
+    return [];
+  }
+}
 
 export function FilesPage({
   status,
@@ -65,12 +70,38 @@ export function FilesPage({
   onReceive: (dir: string, conflict: string) => Promise<unknown>;
 }) {
   const [items, setItems] = useState<QueuedItem[]>([]);
+  const [dragActive, setDragActive] = useState(false);
   const [sendingTo, setSendingTo] = useState<string | null>(null);
   const [recvDir, setRecvDir] = useState("");
   const [conflict, setConflict] = useState<ConflictStrategy>("rename");
   const [waiting, setWaiting] = useState<WaitingFileView[]>([]);
   const [checkingInbox, setCheckingInbox] = useState(false);
   const [autoReceive, setAutoReceive] = useState(false);
+  const [history, setHistory] = useState<TransferHistoryEntry[]>(loadHistory);
+
+  const receivingLockRef = useRef(false);
+
+  const pushHistory = useCallback(
+    (entry: Omit<TransferHistoryEntry, "id" | "time">) => {
+      const now = new Date();
+      const time = `${String(now.getHours()).padStart(2, "0")}:${String(
+        now.getMinutes(),
+      ).padStart(2, "0")}:${String(now.getSeconds()).padStart(2, "0")}`;
+      setHistory((prev) => {
+        const next = [
+          { ...entry, id: `${Date.now()}-${Math.random()}`, time },
+          ...prev,
+        ].slice(0, 12);
+        try {
+          localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+        } catch {
+          /* ignore */
+        }
+        return next;
+      });
+    },
+    [],
+  );
 
   const loadWaiting = useCallback(async () => {
     setCheckingInbox(true);
@@ -85,6 +116,38 @@ export function FilesPage({
     }
   }, []);
 
+  const appendPathsWithStat = useCallback(async (rawPaths: string[]) => {
+    const unique = Array.from(
+      new Set(rawPaths.map((p) => p.trim()).filter(Boolean)),
+    );
+    if (unique.length === 0) return;
+
+    let statsMap = new Map<string, PathStatView>();
+    if (isTauriRuntime()) {
+      const stats = await tsApi.statPaths(unique).catch(() => []);
+      statsMap = new Map(stats.map((s) => [s.path, s]));
+    }
+
+    setItems((prev) => {
+      const seen = new Set(prev.map((x) => x.path));
+      const merged = [...prev];
+      for (const p of unique) {
+        const st = statsMap.get(p);
+        const normPath = st?.path || p;
+        if (!seen.has(normPath)) {
+          seen.add(normPath);
+          merged.push({
+            path: normPath,
+            isFolder: st?.isDir ?? false,
+            sizeBytes: st?.sizeBytes,
+            fileCount: st?.fileCount,
+          });
+        }
+      }
+      return merged;
+    });
+  }, []);
+
   useEffect(() => {
     void tsApi
       .defaultDownloadDir()
@@ -96,67 +159,85 @@ export function FilesPage({
   }, [loadWaiting]);
 
   useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+
+    void getCurrentWebview()
+      .onDragDropEvent((ev) => {
+        if (disposed) return;
+        const payload = ev.payload;
+        if (payload.type === "enter" || payload.type === "over") {
+          setDragActive(true);
+        } else if (payload.type === "leave") {
+          setDragActive(false);
+        } else if (payload.type === "drop") {
+          setDragActive(false);
+          if (payload.paths.length > 0) {
+            void appendPathsWithStat(payload.paths);
+            toast.success(`已拖入 ${payload.paths.length} 项待传内容`);
+          }
+        }
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [appendPathsWithStat]);
+
+  useEffect(() => {
     if (!autoReceive || !recvDir.trim()) return;
     const id = window.setInterval(() => {
-      if (document.hidden || busy) return;
+      if (document.hidden || busy || receivingLockRef.current) return;
       void (async () => {
-        const list = await loadWaiting();
-        if (list.length > 0) {
-          await onReceive(recvDir.trim(), conflict).catch(() => {});
-          await loadWaiting();
+        receivingLockRef.current = true;
+        try {
+          const list = await loadWaiting();
+          if (list.length > 0) {
+            await onReceive(recvDir.trim(), conflict).catch(() => {});
+            pushHistory({
+              direction: "receive",
+              peerOrDir: recvDir.trim(),
+              summary: `自动收取 ${list.length} 个文件`,
+            });
+            await loadWaiting();
+          }
+        } finally {
+          receivingLockRef.current = false;
         }
       })();
     }, 12000);
     return () => window.clearInterval(id);
-  }, [autoReceive, busy, conflict, loadWaiting, onReceive, recvDir]);
+  }, [autoReceive, busy, conflict, loadWaiting, onReceive, pushHistory, recvDir]);
 
-  const appendItems = (next: QueuedItem[]) => {
-    setItems((prev) => {
-      const seen = new Set(prev.map((x) => x.path));
-      const merged = [...prev];
-      for (const item of next) {
-        if (!seen.has(item.path)) {
-          seen.add(item.path);
-          merged.push(item);
-        }
-      }
-      return merged;
-    });
-  };
-
-  const handlePickFiles = async () => {
-    try {
-      const picked = await pickFiles();
-      if (picked.length) {
-        appendItems(picked.map((path) => ({ path, isFolder: false })));
-      }
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
-    }
-  };
-
-  const handlePickFolder = async () => {
-    try {
-      const folder = await pickSendFolder();
-      if (folder) {
-        appendItems([{ path: folder, isFolder: true }]);
-      }
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
-    }
-  };
+  const totalQueuedBytes = useMemo(
+    () => items.reduce((acc, i) => acc + (i.sizeBytes || 0), 0),
+    [items],
+  );
 
   const handleSendTo = async (target: string) => {
     if (!items.length || !target) return;
     setSendingTo(target);
+    const snapshotSummary = `${items.length} 项 (${formatBytes(totalQueuedBytes)})`;
     try {
       await onSend(
         items.map((x) => x.path),
         target,
       );
+      pushHistory({
+        direction: "send",
+        peerOrDir: target,
+        summary: `已发送 ${snapshotSummary}`,
+      });
       setItems([]);
     } catch {
-      /* 错误已在全局 runAction 处理并展示 */
+      /* handled by runAction */
     } finally {
       setSendingTo(null);
     }
@@ -167,55 +248,82 @@ export function FilesPage({
       toast.error("请先选择本机保存目录");
       return;
     }
+    if (receivingLockRef.current) return;
+    receivingLockRef.current = true;
+    const countBefore = waiting.length;
     try {
       await onReceive(recvDir.trim(), conflict);
+      pushHistory({
+        direction: "receive",
+        peerOrDir: recvDir.trim(),
+        summary:
+          countBefore > 0 ? `已落盘 ${countBefore} 个文件` : "已执行收件队列同步",
+      });
       await loadWaiting();
     } catch {
       /* handled by runAction */
+    } finally {
+      receivingLockRef.current = false;
     }
   };
 
   return (
     <PageContainer>
       <PageHeader
-        title="文件快传"
-        badge={<Badge variant="info">Taildrop 点对点加密传输</Badge>}
-        description="向同一账号名下的在线个人设备直传文件；选择文件夹时将由客户端在本地自动打包为 .zip 后投递。"
+        title="文件快传 (Taildrop)"
+        badge={<Badge variant="info">原生拖拽 + 纯 Rust ZIP 流式归档</Badge>}
+        description="直接将 Windows 文件或文件夹拖入窗口，客户端通过纯 Rust 流式压缩引擎自动打包文件夹并经 WireGuard 点对点直传对端设备。"
       />
 
-      <Card>
+      <Card
+        className={cn(
+          "transition-colors",
+          dragActive && "border-primary bg-accent/35 ring-2 ring-primary/30",
+        )}
+      >
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <CardTitle>第 1 步 · 选择待发文件或文件夹</CardTitle>
+              <CardTitle>第 1 步 · 拖入或选择待发文件 / 文件夹</CardTitle>
               <CardDescription>
-                支持多文件合并投递；文件夹将在临时目录打包为无损 ZIP 后传输，突破原生 CLI 仅限单文件的限制。
+                支持多文件与大目录混合投递；纯 Rust 流式归档无损保留 UTF-8 中文路径。
               </CardDescription>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Button
-                type="button"
                 size="sm"
                 variant="outline"
                 disabled={busy}
-                onClick={() => void handlePickFiles()}
+                onClick={async () => {
+                  try {
+                    const picked = await pickFiles();
+                    if (picked.length) await appendPathsWithStat(picked);
+                  } catch (e) {
+                    toast.error(e instanceof Error ? e.message : String(e));
+                  }
+                }}
               >
                 <FilePlus2 />
-                添加文件
+                选择文件
               </Button>
               <Button
-                type="button"
                 size="sm"
                 variant="outline"
                 disabled={busy}
-                onClick={() => void handlePickFolder()}
+                onClick={async () => {
+                  try {
+                    const folder = await pickSendFolder();
+                    if (folder) await appendPathsWithStat([folder]);
+                  } catch (e) {
+                    toast.error(e instanceof Error ? e.message : String(e));
+                  }
+                }}
               >
                 <FolderPlus />
-                添加文件夹 (.zip)
+                选择文件夹 (.zip)
               </Button>
               {items.length > 0 ? (
                 <Button
-                  type="button"
                   size="sm"
                   variant="ghost"
                   disabled={busy}
@@ -227,50 +335,78 @@ export function FilesPage({
             </div>
           </div>
         </CardHeader>
+
         <CardContent className="space-y-4">
           {items.length > 0 ? (
-            <div className="flex flex-wrap gap-1.5 rounded-md border border-border bg-muted/30 p-2.5">
-              {items.map((item) => (
-                <Badge
-                  key={item.path}
-                  variant={item.isFolder ? "info" : "secondary"}
-                  className="max-w-full gap-1.5 py-1 pr-1"
-                >
-                  {item.isFolder ? (
-                    <FileArchive className="size-3 shrink-0" />
-                  ) : null}
-                  <span className="truncate font-mono text-[11px]" title={item.path}>
-                    {pathBaseName(item.path)}
-                    {item.isFolder ? " (自动压缩 .zip)" : ""}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label={`移除 ${pathBaseName(item.path)}`}
-                    className="cursor-pointer rounded p-0.5 hover:bg-background/60"
-                    onClick={() =>
-                      setItems((cur) => cur.filter((x) => x.path !== item.path))
-                    }
-                  >
-                    <X className="size-3" />
-                  </button>
-                </Badge>
-              ))}
+            <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span>已就绪队列：{items.length} 项</span>
+                <span className="font-mono font-medium text-foreground tabular-nums">
+                  预估总大小：{formatBytes(totalQueuedBytes)}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {items.map((item) => {
+                  const sizeTag =
+                    item.sizeBytes != null ? ` · ${formatBytes(item.sizeBytes)}` : "";
+                  const dirTag = item.isFolder
+                    ? ` (目录 ${item.fileCount ?? 0} 文件 → .zip)`
+                    : "";
+                  return (
+                    <RemovableTag
+                      key={item.path}
+                      variant={item.isFolder ? "info" : "secondary"}
+                      hint={item.path}
+                      icon={
+                        item.isFolder ? (
+                          <FileArchive className="size-3 shrink-0" />
+                        ) : undefined
+                      }
+                      label={`${pathBaseName(item.path)}${dirTag}${sizeTag}`}
+                      disabled={busy || sendingTo !== null}
+                      onRemove={() =>
+                        setItems((cur) => cur.filter((x) => x.path !== item.path))
+                      }
+                    />
+                  );
+                })}
+              </div>
             </div>
           ) : (
-            <div className="rounded-md border border-dashed border-border bg-muted/20 px-4 py-5 text-center text-xs text-muted-foreground">
-              尚未选择待发送内容。点击右上角「添加文件」或「添加文件夹」开始准备。
+            <div
+              className={cn(
+                "flex flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed px-4 py-8 text-center transition-colors",
+                dragActive
+                  ? "border-primary bg-accent/50 text-foreground"
+                  : "border-border bg-muted/20 text-muted-foreground",
+              )}
+            >
+              <UploadCloud
+                className={cn(
+                  "size-7",
+                  dragActive ? "text-primary animate-bounce" : "text-muted-foreground",
+                )}
+              />
+              <div className="text-xs font-medium text-foreground">
+                {dragActive
+                  ? "松开鼠标即可加入 Taildrop 待传队列"
+                  : "将文件或文件夹直接拖放到此窗口，或点击右上角按钮添加"}
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                支持任意中文文件名与多级子目录自动流式打包
+              </p>
             </div>
           )}
 
           <div className="space-y-2 border-t border-border/70 pt-3.5">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold text-foreground">
-                第 2 步 · 点击目标设备立即发送
+                第 2 步 · 点击目标在线设备立即投递
               </span>
               {sendingTo ? (
                 <Badge variant="warning">
                   <Send className="size-3 animate-pulse" />
-                  正在投递至 {sendingTo}…
+                  正在加密传输至 {sendingTo}…
                 </Badge>
               ) : null}
             </div>
@@ -281,111 +417,42 @@ export function FilesPage({
               selected={sendingTo || undefined}
               actionHint={
                 items.length === 0
-                  ? "请先在上方添加至少 1 个文件或文件夹，再点击下方设备卡片发送。"
-                  : "点击任意可用在线设备即刻发起加密传输（带标签的服务器节点与跨账号共享节点受 Tailscale 协议限制不可接收 Taildrop）。"
+                  ? "请先拖入或选择至少 1 个文件 / 文件夹，再点击下方在线设备卡片。"
+                  : "点击任意可用在线个人设备即刻发起 WireGuard 端到端直传。"
               }
-              onSelect={(p) => void handleSendTo(p.dnsName || p.hostname)}
+              onSelect={(p: PeerView) =>
+                void handleSendTo(p.dnsName || p.hostname)
+              }
             />
           </div>
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <CardTitle>本机收件箱</CardTitle>
-              <Badge variant={waiting.length > 0 ? "success" : "neutral"}>
-                {waiting.length > 0 ? `${waiting.length} 个待收文件` : "暂无待收"}
-              </Badge>
-            </div>
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              loading={checkingInbox}
-              onClick={() => void loadWaiting()}
-            >
-              <RefreshCw />
-              检查待收队列
-            </Button>
-          </div>
-          <CardDescription>
-            其他设备发往本机的文件会暂存在组网服务收件队列中，点击「立即落盘收取」或开启自动收取即可写入指定目录。
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3.5">
-          {waiting.length > 0 ? (
-            <div className="divide-y divide-border rounded-md border border-border bg-muted/25">
-              {waiting.map((f) => (
-                <div
-                  key={f.name}
-                  className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
-                >
-                  <span className="flex items-center gap-2 truncate font-mono font-medium">
-                    <Inbox className="size-3.5 shrink-0 text-primary" />
-                    {f.name}
-                  </span>
-                  <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
-                    {formatBytes(f.size)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          ) : null}
+      <TaildropInboxCard
+        waiting={waiting}
+        checkingInbox={checkingInbox}
+        recvDir={recvDir}
+        conflict={conflict}
+        autoReceive={autoReceive}
+        busy={busy}
+        onRecvDirChange={setRecvDir}
+        onConflictChange={setConflict}
+        onAutoReceiveChange={setAutoReceive}
+        onLoadWaiting={() => void loadWaiting()}
+        onReceiveNow={() => void handleReceiveNow()}
+      />
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Input
-              className="min-w-60 flex-1 font-mono text-xs"
-              placeholder="选择接收文件的本机文件夹路径"
-              value={recvDir}
-              onChange={(e) => setRecvDir(e.target.value)}
-            />
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={async () => {
-                try {
-                  const d = await pickDirectory("选择 Taildrop 收件保存目录");
-                  if (d) setRecvDir(d);
-                } catch (e) {
-                  toast.error(e instanceof Error ? e.message : String(e));
-                }
-              }}
-            >
-              <FolderOpen />
-              浏览目录
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              disabled={busy || !recvDir.trim()}
-              onClick={() => void handleReceiveNow()}
-            >
-              立即落盘收取
-            </Button>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs text-muted-foreground">同名文件冲突策略</span>
-            <SegmentedControl
-              ariaLabel="同名文件冲突策略"
-              value={conflict}
-              options={CONFLICT_OPTIONS}
-              onChange={setConflict}
-            />
-          </div>
-
-          <SettingRow
-            label="窗口在前台时自动落盘收取"
-            description="开启后每 12 秒检查一次待收队列，发现新文件自动写入上方保存目录。注意：若目标 Windows 开启了「无人值守运行」且当前无用户登录桌面，系统级 Session 0 服务会暂存文件直至用户会话提取。"
-            checked={autoReceive}
-            disabled={!recvDir.trim()}
-            onChange={setAutoReceive}
-          />
-        </CardContent>
-      </Card>
+      <TransferHistoryCard
+        history={history}
+        onClear={() => {
+          setHistory([]);
+          try {
+            localStorage.removeItem(HISTORY_KEY);
+          } catch {
+            /* ignore */
+          }
+        }}
+      />
     </PageContainer>
   );
 }

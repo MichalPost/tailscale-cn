@@ -3,6 +3,7 @@ import {
   Check,
   Copy,
   Edit3,
+  ExternalLink,
   FolderOpen,
   HardDrive,
   Plus,
@@ -10,6 +11,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { EmptyState } from "@/components/console/ActionPrimitives";
 import { InlineConfirmButton } from "@/components/console/InlineConfirmButton";
 import { PageContainer, PageHeader } from "@/components/console/PageHeader";
 import { Badge } from "@/components/ui/badge";
@@ -21,15 +23,20 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { InlineCode } from "@/components/ui/code";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Hint } from "@/components/ui/tooltip";
 import { pathBaseName, pickDirectory } from "@/lib/desktop";
 import { copyText } from "@/lib/errorReport";
 import {
   tsApi,
+  type DriveMountsOverview,
   type DriveShareView,
   type StatusView,
+  type WebClientStatus,
 } from "@/lib/tailscale";
+import { DriveMountCard } from "@/pages/drive/DriveMountCard";
 
 const SHARE_NAME_RE = /^[a-z_ ()]+$/;
 const WEBDAV_ROOT = "http://100.100.100.100:8080";
@@ -51,6 +58,8 @@ export function DrivePage({
   busy: boolean;
 }) {
   const [shares, setShares] = useState<DriveShareView[]>([]);
+  const [mountsInfo, setMountsInfo] = useState<DriveMountsOverview | null>(null);
+  const [webclient, setWebclient] = useState<WebClientStatus | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadErr, setLoadErr] = useState<string | null>(null);
 
@@ -66,12 +75,18 @@ export function DrivePage({
     return sfx || "<你的组网域名>";
   }, [status?.magicDnsSuffix]);
 
-  const loadShares = useCallback(async () => {
+  const reloadAll = useCallback(async () => {
     setLoading(true);
     setLoadErr(null);
     try {
-      const list = await tsApi.driveList();
+      const [list, wc, mnt] = await Promise.all([
+        tsApi.driveList(),
+        tsApi.webclientStatus().catch(() => null),
+        tsApi.driveMounts().catch(() => null),
+      ]);
       setShares(list);
+      if (wc) setWebclient(wc);
+      if (mnt) setMountsInfo(mnt);
     } catch (e) {
       setLoadErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -80,8 +95,8 @@ export function DrivePage({
   }, []);
 
   useEffect(() => {
-    void loadShares();
-  }, [loadShares]);
+    void reloadAll();
+  }, [reloadAll]);
 
   const trimmedName = name.trim();
   const nameInvalid =
@@ -101,18 +116,14 @@ export function DrivePage({
   };
 
   const handleCreate = async () => {
-    if (!trimmedName || !dir.trim()) return;
-    if (!SHARE_NAME_RE.test(trimmedName)) {
-      toast.error("共享名称仅允许小写英文字母、下划线、空格与圆括号");
-      return;
-    }
+    if (!trimmedName || !dir.trim() || !SHARE_NAME_RE.test(trimmedName)) return;
     setSubmitting(true);
     try {
       await tsApi.driveShare(trimmedName, dir.trim());
       toast.success(`已共享文件夹「${trimmedName}」`);
       setName("");
       setDir("");
-      await loadShares();
+      await reloadAll();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -135,7 +146,7 @@ export function DrivePage({
       await tsApi.driveRename(oldName, next);
       toast.success(`已重命名为「${next}」`);
       setRenamingKey(null);
-      await loadShares();
+      await reloadAll();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -148,7 +159,7 @@ export function DrivePage({
     try {
       await tsApi.driveUnshare(shareName);
       toast.success(`已停止共享「${shareName}」`);
-      await loadShares();
+      await reloadAll();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -164,30 +175,36 @@ export function DrivePage({
   return (
     <PageContainer>
       <PageHeader
-        title="共享网盘"
-        badge={<Badge variant="info">Taildrive WebDAV</Badge>}
-        description="通过 LocalAPI 与 CLI 双通道将本机目录挂载为组网 WebDAV 共享盘，组网内授权设备无需公网暴露即可按需读写。"
+        title="共享网盘 (Taildrive)"
+        badge={<Badge variant="info">一键本地盘符挂载 + WebDAV</Badge>}
+        description="将组网内跨设备共享目录一键映射为 Windows 本地驱动器盘符（Z:~M:），并自动诊断修复 Windows WebClient 服务注册表限制。"
         actions={
           <Button
-            type="button"
             size="sm"
             variant="outline"
             loading={loading}
-            onClick={() => void loadShares()}
+            onClick={() => void reloadAll()}
           >
             <RefreshCw />
-            刷新列表
+            刷新状态
           </Button>
         }
       />
 
+      <DriveMountCard
+        tailnetSegment={tailnetSegment}
+        webclient={webclient}
+        mountsInfo={mountsInfo}
+        busy={busy}
+        onReload={reloadAll}
+      />
+
       <Card>
         <CardHeader>
-          <CardTitle>新建共享目录</CardTitle>
+          <CardTitle>将本机目录发布至共享网盘</CardTitle>
           <CardDescription>
-            遵循 Tailscale 内核校验规范（ErrInvalidShareName），共享名仅支持小写英文字母{" "}
-            <code className="rounded bg-muted px-1 font-mono">a-z</code>、下划线{" "}
-            <code className="rounded bg-muted px-1 font-mono">_</code>、空格与圆括号。
+            共享名遵循内核规范，支持小写英文字母 <InlineCode>a-z</InlineCode>、下划线{" "}
+            <InlineCode>_</InlineCode>、空格与圆括号。
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
@@ -218,7 +235,6 @@ export function DrivePage({
                   onChange={(e) => setDir(e.target.value)}
                 />
                 <Button
-                  type="button"
                   size="sm"
                   variant="outline"
                   onClick={() => void handleBrowse()}
@@ -231,34 +247,28 @@ export function DrivePage({
           </div>
 
           {nameInvalid ? (
-            <p className="text-xs text-destructive">
-              共享名称格式不合法：仅允许小写字母 a-z、下划线 _、空格与 ()，不支持大写字母、数字或中文。建议改为{" "}
-              <button
-                type="button"
-                className="cursor-pointer font-mono underline"
+            <div className="flex flex-wrap items-center gap-1 text-xs text-destructive">
+              <span>仅允许小写字母 a-z、下划线 _、空格与 ()。建议一键规范化为：</span>
+              <Button
+                size="xs"
+                variant="link"
+                className="h-5 px-1 font-mono"
                 onClick={() => setName(sanitizeShareCandidate(trimmedName))}
               >
                 {sanitizeShareCandidate(trimmedName)}
-              </button>
-            </p>
+              </Button>
+            </div>
           ) : null}
 
           <div className="flex justify-end">
             <Button
-              type="button"
               size="sm"
               loading={submitting}
-              disabled={
-                busy ||
-                submitting ||
-                !trimmedName ||
-                !dir.trim() ||
-                nameInvalid
-              }
+              disabled={busy || submitting || !trimmedName || !dir.trim() || nameInvalid}
               onClick={() => void handleCreate()}
             >
               <Plus />
-              添加共享目录
+              发布共享目录
             </Button>
           </div>
         </CardContent>
@@ -267,11 +277,12 @@ export function DrivePage({
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between gap-2">
-            <CardTitle>已生效的共享列表</CardTitle>
+            <CardTitle>本机已发布的共享列表</CardTitle>
             <Badge variant="neutral">{shares.length} 项</Badge>
           </div>
           <CardDescription>
-            其他设备访问固定网关 <code className="font-mono">{WEBDAV_ROOT}</code> 即可挂载。
+            其他设备访问网关 <InlineCode>{WEBDAV_ROOT}</InlineCode>{" "}
+            或使用上方盘符映射即可直接读写（可在「云端管理 → 无损策略工作台」一键注入 Taildrive 预设策略）。
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-2.5">
@@ -282,9 +293,11 @@ export function DrivePage({
           ) : null}
 
           {shares.length === 0 ? (
-            <div className="rounded-md border border-dashed border-border bg-muted/20 px-4 py-8 text-center text-xs text-muted-foreground">
-              当前尚未配置任何 Taildrive 共享目录。
-            </div>
+            <EmptyState
+              icon={<HardDrive className="size-4" />}
+              title="本机当前尚未发布任何共享目录"
+              description="在上方选择本地文件夹并指定共享名称即可发布至组网。"
+            />
           ) : (
             shares.map((s) => {
               const isRenaming = renamingKey === s.name;
@@ -309,7 +322,6 @@ export function DrivePage({
                             }}
                           />
                           <Button
-                            type="button"
                             size="xs"
                             disabled={submitting}
                             onClick={() => void handleRename(s.name)}
@@ -318,7 +330,6 @@ export function DrivePage({
                             保存
                           </Button>
                           <Button
-                            type="button"
                             size="xs"
                             variant="ghost"
                             onClick={() => setRenamingKey(null)}
@@ -335,27 +346,38 @@ export function DrivePage({
                         <Badge variant="neutral">身份：{s.asUser}</Badge>
                       ) : null}
                     </div>
-                    <p
-                      className="truncate font-mono text-[11px] text-muted-foreground"
-                      title={s.path}
-                    >
-                      {s.path}
-                    </p>
+                    <Hint content={s.path}>
+                      <p className="truncate font-mono text-[11px] text-muted-foreground">
+                        {s.path}
+                      </p>
+                    </Hint>
                   </div>
 
-                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <Button
-                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => {
+                        tsApi
+                          .quickConnect("explorer", s.path)
+                          .catch((e) =>
+                            toast.error(e instanceof Error ? e.message : String(e)),
+                          );
+                      }}
+                    >
+                      <ExternalLink />
+                      打开目录
+                    </Button>
+                    <Button
                       size="xs"
                       variant="outline"
                       onClick={() => void copyQuick(shareUrl, "该目录 WebDAV 链接")}
                     >
                       <Copy />
-                      复制 WebDAV 地址
+                      复制地址
                     </Button>
                     {!isRenaming ? (
                       <Button
-                        type="button"
                         size="xs"
                         variant="ghost"
                         disabled={submitting}
@@ -382,43 +404,6 @@ export function DrivePage({
               );
             })
           )}
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>访问方式与权限策略要求</CardTitle>
-          <CardDescription>
-            Taildrive 默认受零信任策略保护，需在「云端管理 → 访问控制策略」满足两项配置方可互通：
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3 text-xs text-muted-foreground">
-          <ul className="list-disc space-y-1.5 pl-4 leading-relaxed">
-            <li>
-              在 <code className="font-mono text-foreground">nodeAttrs</code> 中为共享端授予{" "}
-              <code className="font-mono text-foreground">drive:share</code>，为访问端授予{" "}
-              <code className="font-mono text-foreground">drive:access</code>，并在{" "}
-              <code className="font-mono text-foreground">grants</code> 中放行对应共享授权。
-            </li>
-            <li>
-              Windows 资源管理器挂载本机或远端 Taildrive 网盘命令（确保系统{" "}
-              <code className="font-mono text-foreground">WebClient</code> 服务已启动）：
-            </li>
-          </ul>
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 font-mono text-xs text-foreground">
-            <span>net use Z: {WEBDAV_ROOT}</span>
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              onClick={() =>
-                void copyQuick(`net use Z: ${WEBDAV_ROOT}`, "Windows 映射盘符命令")
-              }
-            >
-              <Copy />
-              复制挂载命令
-            </Button>
-          </div>
         </CardContent>
       </Card>
     </PageContainer>

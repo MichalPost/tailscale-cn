@@ -3,16 +3,26 @@ import {
   CheckCircle2,
   Cpu,
   Download,
+  Monitor,
+  Moon,
+  Palette,
   Play,
   RefreshCw,
   ShieldCheck,
   Square,
+  Sun,
   Terminal,
 } from "lucide-react";
+import { useTheme } from "next-themes";
 import { toast } from "sonner";
 import { InlineConfirmButton } from "@/components/console/InlineConfirmButton";
 import { PageContainer, PageHeader } from "@/components/console/PageHeader";
+import { SegmentedControl } from "@/components/console/SegmentedControl";
 import { SettingRow } from "@/components/console/SettingRow";
+import {
+  ThemeLayoutControls,
+  ThemePaletteGrid,
+} from "@/components/ThemeToggle";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -24,12 +34,15 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Hint } from "@/components/ui/tooltip";
 import {
   getAutostart,
   getNotifyEnabled,
+  getStoredShortcutEnabled,
   probeUpdate,
   setAutostart,
   setNotifyEnabled,
+  setStoredShortcutEnabled,
   type UpdateCheckResult,
 } from "@/lib/desktop";
 import {
@@ -38,6 +51,8 @@ import {
   type KernelInfo,
   type StatusView,
 } from "@/lib/tailscale";
+
+type AppearanceMode = "light" | "dark" | "system";
 
 export function PrefsPage({
   status,
@@ -57,6 +72,7 @@ export function PrefsPage({
   onStopKernel: () => void;
 }) {
   const prefs = status?.prefs;
+  const { theme, setTheme } = useTheme();
 
   const [hostname, setHostname] = useState("");
   const [hostDirty, setHostDirty] = useState(false);
@@ -72,39 +88,35 @@ export function PrefsPage({
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
 
   useEffect(() => {
-    if (!hostDirty) {
-      setHostname(prefs?.hostname || status?.selfHost || "");
-    }
+    if (!hostDirty) setHostname(prefs?.hostname || status?.selfHost || "");
   }, [hostDirty, prefs?.hostname, status?.selfHost]);
 
   useEffect(() => {
-    if (!nickDirty) {
-      setNickname(prefs?.nickname || "");
-    }
+    if (!nickDirty) setNickname(prefs?.nickname || "");
   }, [nickDirty, prefs?.nickname]);
 
   useEffect(() => {
     void getAutostart().then(setAutostartState);
     void getNotifyEnabled().then(setNotifyState);
+    void getStoredShortcutEnabled().then(setHotkeyOn);
     if (isTauriRuntime()) {
-      void tsApi
-        .isShortcutEnabled()
-        .then(setHotkeyOn)
-        .catch(() => {});
+      void tsApi.isShortcutEnabled().then(setHotkeyOn).catch(() => {});
     }
   }, []);
 
   const sshSupported = prefs?.sshServerSupported !== false;
   const autoUpdateSupported = prefs?.autoUpdateSupported === true;
+  const appearanceMode: AppearanceMode =
+    theme === "light" || theme === "dark" || theme === "system"
+      ? theme
+      : "system";
 
   const handleCheckUpdate = async () => {
     setCheckingUpdate(true);
     try {
       const res = await probeUpdate();
       setUpdateInfo(res);
-      if (!res.available) {
-        toast.success("当前已是最新版本客户端");
-      }
+      if (!res.available) toast.success("当前已是最新版本客户端");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -115,14 +127,68 @@ export function PrefsPage({
   return (
     <PageContainer>
       <PageHeader
-        title="偏好设置"
+        title="偏好设置与外观工作坊"
         badge={
           <Badge variant={kernel?.ready ? "success" : "warning"}>
             {kernel?.bundled ? "内嵌内核已集成" : "外部系统内核"}
           </Badge>
         }
-        description="管理本机内嵌 Tailscale 组网服务、Windows 防火墙状态、设备标识与桌面端运行偏好。"
+        description="自由定制 8 款 OKLCH 感知均匀色彩主题、界面排版密度与卡片圆角风格，并管理内嵌组网服务与桌面常驻行为。"
       />
+
+      <Card>
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Palette className="size-4 text-primary" />
+              <CardTitle>外观、8 款色彩主题与密度定制</CardTitle>
+            </div>
+            <SegmentedControl
+              ariaLabel="明暗外观切换"
+              value={appearanceMode}
+              onChange={(m: AppearanceMode) => setTheme(m)}
+              options={[
+                {
+                  value: "light",
+                  label: (
+                    <span className="inline-flex items-center gap-1">
+                      <Sun className="size-3" />
+                      浅色
+                    </span>
+                  ),
+                },
+                {
+                  value: "dark",
+                  label: (
+                    <span className="inline-flex items-center gap-1">
+                      <Moon className="size-3" />
+                      深色
+                    </span>
+                  ),
+                },
+                {
+                  value: "system",
+                  label: (
+                    <span className="inline-flex items-center gap-1">
+                      <Monitor className="size-3" />
+                      跟随系统
+                    </span>
+                  ),
+                },
+              ]}
+            />
+          </div>
+          <CardDescription>
+            8 套基于 OKLCH 色域调校的专业控制台主题，搭配 3 档信息密度与圆角曲率，零闪烁实时生效。
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <ThemePaletteGrid />
+          <div className="border-t border-border/70 pt-3">
+            <ThemeLayoutControls />
+          </div>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
@@ -133,7 +199,6 @@ export function PrefsPage({
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               <Button
-                type="button"
                 size="xs"
                 variant={kernel?.ready ? "outline" : "default"}
                 disabled={busy}
@@ -170,12 +235,12 @@ export function PrefsPage({
             </Badge>
             {kernel?.wintunPresent !== undefined ? (
               <Badge variant={kernel.wintunPresent ? "success" : "destructive"}>
-                Wintun 网卡驱动：{kernel.wintunPresent ? "已随包就绪" : "缺失"}
+                Wintun 驱动：{kernel.wintunPresent ? "已随包就绪" : "缺失"}
               </Badge>
             ) : null}
             {kernel?.firewallReady !== undefined ? (
               <Badge variant={kernel.firewallReady ? "success" : "warning"}>
-                UDP 41641 防火墙：{kernel.firewallReady ? "已放行直连" : "待放行（点击修复）"}
+                UDP 41641 防火墙：{kernel.firewallReady ? "已放行直连" : "待放行"}
               </Badge>
             ) : null}
             <Badge variant={status?.source === "localapi" ? "success" : "neutral"}>
@@ -184,12 +249,12 @@ export function PrefsPage({
           </div>
 
           <div className="grid gap-2 rounded-md border border-border bg-muted/30 p-3 font-mono text-[11px] text-muted-foreground @md/page:grid-cols-2">
-            <div className="truncate" title={kernel?.daemonPath}>
-              守护进程：{kernel?.daemonPath || "—"}
-            </div>
-            <div className="truncate" title={kernel?.cliPath}>
-              控制程序：{kernel?.cliPath || "—"}
-            </div>
+            <Hint content={kernel?.daemonPath || "未检测到内嵌守护进程"}>
+              <div className="truncate">守护进程：{kernel?.daemonPath || "—"}</div>
+            </Hint>
+            <Hint content={kernel?.cliPath || "未检测到控制命令行"}>
+              <div className="truncate">控制程序：{kernel?.cliPath || "—"}</div>
+            </Hint>
           </div>
         </CardContent>
       </Card>
@@ -198,7 +263,7 @@ export function PrefsPage({
         <CardHeader>
           <CardTitle>本机标识</CardTitle>
           <CardDescription>
-            设备名用于生成组网 MagicDNS 域名；档案昵称用于区分本机保存的多套账号配置。
+            设备名用于生成组网 DNS 域名；档案昵称用于区分本机保存的多套账号配置。
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-3 @md/page:grid-cols-2">
@@ -218,7 +283,6 @@ export function PrefsPage({
                 }}
               />
               <Button
-                type="button"
                 size="sm"
                 variant={hostDirty ? "default" : "outline"}
                 disabled={busy || !hostDirty}
@@ -248,7 +312,6 @@ export function PrefsPage({
                 }}
               />
               <Button
-                type="button"
                 size="sm"
                 variant={nickDirty ? "default" : "outline"}
                 disabled={busy || !nickDirty}
@@ -267,16 +330,13 @@ export function PrefsPage({
       <Card>
         <CardHeader>
           <CardTitle>桌面端与组网运行开关</CardTitle>
-          <CardDescription>
-            针对 Windows 桌面使用习惯优化的常驻行为与平台能力边界。
-          </CardDescription>
         </CardHeader>
         <CardContent className="space-y-2.5">
           <SettingRow
             label="开机自动启动 TailCN 界面"
-            description="登录 Windows 桌面时自动在系统托盘常驻（底层 Tailscale 系统服务本身已配置为开机自启）。"
+            description="登录 Windows 桌面时自动在系统托盘常驻（底层 Tailscale 系统服务本身已开机自启）。"
             checked={autostart}
-            onChange={async (v) => {
+            onChange={async (v: boolean) => {
               try {
                 await setAutostart(v);
                 setAutostartState(v);
@@ -291,7 +351,7 @@ export function PrefsPage({
             label="系统通知提醒"
             description="组网连接状态变更或本机节点密钥即将到期时发送桌面通知。"
             checked={notifyOn}
-            onChange={async (v) => {
+            onChange={async (v: boolean) => {
               await setNotifyEnabled(v);
               setNotifyState(v);
             }}
@@ -299,14 +359,19 @@ export function PrefsPage({
 
           <SettingRow
             label="全局唤醒快捷键 (Alt + Shift + T)"
-            badge={<Badge variant="neutral">避让浏览器 Ctrl+Shift+T</Badge>}
-            description="在任意窗口按下 Alt+Shift+T 快速呼出或前置 TailCN 主控制台；如与其他软件冲突可随时关闭。"
+            badge={<Badge variant="neutral">已持久化记忆</Badge>}
+            description="在任意窗口按下 Alt+Shift+T 快速呼出或隐藏主控制台。"
             checked={hotkeyOn}
-            onChange={async (v) => {
+            onChange={async (v: boolean) => {
               try {
-                const state = await tsApi.setShortcutEnabled(v);
+                const state = isTauriRuntime()
+                  ? await tsApi.setShortcutEnabled(v)
+                  : v;
+                await setStoredShortcutEnabled(state);
                 setHotkeyOn(state);
-                toast.success(state ? "已启用全局唤醒快捷键" : "已停用全局唤醒快捷键");
+                toast.success(
+                  state ? "已启用全局唤醒快捷键" : "已停用全局唤醒快捷键",
+                );
               } catch (e) {
                 toast.error(e instanceof Error ? e.message : String(e));
               }
@@ -315,18 +380,18 @@ export function PrefsPage({
 
           <SettingRow
             label="无人值守运行 (Unattended Mode)"
-            description="注销 Windows 桌面用户或重启后尚未登录桌面时保持组网隧道在线（远程桌面 RDP 宿主机必开；注意开启后无活跃桌面会话时无法实时投递 Taildrop 文件）。"
+            description="注销 Windows 桌面用户或重启尚未登录桌面时保持组网在线（远程桌面 RDP 宿主机必开）。"
             checked={Boolean(prefs?.unattended)}
             disabled={busy || !status}
-            onChange={(v) => onPref("unattended", v)}
+            onChange={(v: boolean) => onPref("unattended", v)}
           />
 
           <SettingRow
             label="本机网页管理端口 (5252)"
-            description="在组网 IP 的 5252 端口开启内置只读/轻量网页管理端。"
+            description="在组网 IP 的 5252 端口开启内置轻量网页管理端。"
             checked={Boolean(prefs?.webclient)}
             disabled={busy || !status}
-            onChange={(v) => onPref("webclient", v)}
+            onChange={(v: boolean) => onPref("webclient", v)}
           />
 
           <SettingRow
@@ -334,19 +399,19 @@ export function PrefsPage({
             badge={
               !sshSupported ? (
                 <Badge variant="warning">
-                  <Terminal className="size-3" />
-                  Windows 平台仅支持作为 SSH 客户端
+                  <Terminal />
+                  Windows 仅支持作为 SSH 客户端
                 </Badge>
               ) : undefined
             }
             description={
               sshSupported
                 ? "接管本机 22 端口并通过组网身份免密认证 SSH 会话。"
-                : "上游 Tailscale 内核在 Windows 上暂未实现内置 SSH 服务端（仅 Linux/macOS/FreeBSD 支持）。如需远程终端接入本机，请启用 Windows 官方 OpenSSH Server 并通过组网 IP (100.x) 直接连接。"
+                : "上游内核在 Windows 上仅支持作为 SSH 客户端连接其他节点；若需远程终端接入本机，请启用 Windows 官方 OpenSSH Server。"
             }
             checked={sshSupported ? Boolean(prefs?.runSsh) : false}
             disabled={busy || !status || !sshSupported}
-            onChange={(v) => onPref("ssh", v)}
+            onChange={(v: boolean) => onPref("ssh", v)}
           />
         </CardContent>
       </Card>
@@ -359,7 +424,6 @@ export function PrefsPage({
               <CardTitle>客户端与内嵌内核更新</CardTitle>
             </div>
             <Button
-              type="button"
               size="sm"
               variant="outline"
               loading={checkingUpdate}
@@ -370,7 +434,7 @@ export function PrefsPage({
             </Button>
           </div>
           <CardDescription>
-            内嵌开源编译版内核（当前打包基线 {kernel?.versionFile || status?.version || "v1.106.7"}）随 TailCN 安装包一体分发升级，禁用官方商业版 MSI 覆盖替换以防破坏中文定制集成。
+            内嵌开源编译版内核（基线 {kernel?.versionFile || status?.version || "v1.106.7"}）随安装包一体升级。
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
@@ -385,7 +449,6 @@ export function PrefsPage({
                 ) : null}
               </div>
               <Button
-                type="button"
                 size="sm"
                 loading={installingUpdate}
                 onClick={async () => {
@@ -417,7 +480,7 @@ export function PrefsPage({
               description="仅在使用系统独立安装的官方发行版内核时可用。"
               checked={Boolean(prefs?.autoUpdateApply)}
               disabled={busy || !status}
-              onChange={(v) => onPref("auto-update", v)}
+              onChange={(v: boolean) => onPref("auto-update", v)}
             />
           ) : null}
         </CardContent>

@@ -2,11 +2,14 @@ import {
   useDeferredValue,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useTransition,
 } from "react";
-import { Cloud, LogIn, Power, Search, X } from "lucide-react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { Cloud, Laptop, LogIn, Network, Power, Search, X } from "lucide-react";
 import type { DeviceDrillFilter } from "@/components/ConclusionStrip";
+import { EmptyState } from "@/components/console/ActionPrimitives";
 import { PageContainer, PageHeader } from "@/components/console/PageHeader";
 import { SegmentedControl } from "@/components/console/SegmentedControl";
 import { Button } from "@/components/ui/button";
@@ -19,29 +22,41 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import type { PageId } from "@/lib/pages";
 import { backendStateLabel, type PeerView, type StatusView } from "@/lib/tailscale";
 import { cn } from "@/lib/utils";
 import { DeviceCardRow } from "@/pages/devices/DeviceCardRow";
 
 type SortMode = "online" | "name" | "traffic";
-const PAGE_BATCH = 60;
+const VIRTUAL_THRESHOLD = 28;
+
+const ZH_COLLATOR = new Intl.Collator("zh-CN", {
+  numeric: true,
+  sensitivity: "base",
+});
 
 export function DevicesPage({
   status,
   busy,
+  derpNames = {},
+  peerRates = {},
   initialFilter = "all",
   onFilterChange,
+  onInspectPeer,
   onUseExit,
-  onOpenCloud,
+  onNavigate,
   onConnect,
   onLogin,
 }: {
   status: StatusView | null;
   busy: boolean;
+  derpNames?: Record<string, string>;
+  peerRates?: Record<string, { rxBps: number; txBps: number }>;
   initialFilter?: DeviceDrillFilter;
   onFilterChange?: (next: DeviceDrillFilter) => void;
+  onInspectPeer: (peer: PeerView) => void;
   onUseExit: (target: string) => void;
-  onOpenCloud?: () => void;
+  onNavigate?: (page: PageId) => void;
   onConnect?: () => void;
   onLogin?: () => void;
 }) {
@@ -50,8 +65,7 @@ export function DevicesPage({
   const [filter, setFilter] = useState<DeviceDrillFilter>(initialFilter);
   const [sortBy, setSortBy] = useState<SortMode>("online");
   const [filterPending, startFilterTransition] = useTransition();
-  const [openKey, setOpenKey] = useState<string | null>(null);
-  const [visibleCount, setVisibleCount] = useState(PAGE_BATCH);
+  const scrollParentRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setFilter(initialFilter);
@@ -62,12 +76,12 @@ export function DevicesPage({
   const selfIpsKey = (status?.selfIps || []).join(",");
   const selfRelay = status?.selfRelay || "";
   const backend = status?.backendState;
-  const userDisplay = status?.account.displayName || status?.account.loginName || "";
+  const userDisplay =
+    status?.account.displayName || status?.account.loginName || "";
   const selfTagsKey = (status?.selfTags || []).join(",");
   const selfExpiry = status?.selfKeyExpiry || "";
   const selfExpired = !!status?.selfExpired;
 
-  // 稳定化 self 引用，避免每次父组件渲染破坏 useMemo 缓存
   const selfNode = useMemo<PeerView | null>(() => {
     if (!status) return null;
     return {
@@ -149,7 +163,7 @@ export function DevicesPage({
       if (filter === "tagged" && p.tags.length === 0) return false;
       if (!kw) return true;
       const hay =
-        `${p.hostname} ${p.dnsName} ${p.userName} ${p.os} ${p.ips.join(" ")} ${p.tags.join(" ")}`.toLowerCase();
+        `${p.hostname} ${p.dnsName} ${p.userName} ${p.os} ${p.ips.join(" ")} ${p.tags.join(" ")} ${(p.primaryRoutes || []).join(" ")}`.toLowerCase();
       return hay.includes(kw);
     });
 
@@ -160,27 +174,26 @@ export function DevicesPage({
         return b.rxBytes + b.txBytes - (a.rxBytes + a.txBytes);
       }
       if (sortBy === "name") {
-        return (a.hostname || a.dnsName).localeCompare(
+        return ZH_COLLATOR.compare(
+          a.hostname || a.dnsName,
           b.hostname || b.dnsName,
-          "zh-CN",
         );
       }
       if (a.online !== b.online) return a.online ? -1 : 1;
-      return (a.hostname || a.dnsName).localeCompare(
+      return ZH_COLLATOR.compare(
+        a.hostname || a.dnsName,
         b.hostname || b.dnsName,
-        "zh-CN",
       );
     });
   }, [allDevices, filter, deferredQ, sortBy]);
 
-  useEffect(() => {
-    setVisibleCount(PAGE_BATCH);
-  }, [filter, deferredQ, sortBy]);
-
-  const visibleSlice = useMemo(
-    () => filteredList.slice(0, visibleCount),
-    [filteredList, visibleCount],
-  );
+  const useVirtual = filteredList.length > VIRTUAL_THRESHOLD;
+  const virtualizer = useVirtualizer({
+    count: useVirtual ? filteredList.length : 0,
+    getScrollElement: () => scrollParentRef.current,
+    estimateSize: () => 118,
+    overscan: 6,
+  });
 
   const applyFilter = (next: DeviceDrillFilter) => {
     startFilterTransition(() => {
@@ -190,17 +203,33 @@ export function DevicesPage({
   };
 
   return (
-    <PageContainer>
+    <PageContainer wide>
       <PageHeader
-        title="设备"
-        description="检视全网节点连接路径（直连 / DERP 中继 / 节点中继）、端到端延迟与流量；设备审批与标签管理请前往云端管理"
+        title="网络设备"
+        description="检视全网节点连接路径、ML-KEM-768 后量子握手、一键 RDP / SSH / SMB 快捷直连与连续 Ping 延迟火花曲线。"
         actions={
-          onOpenCloud ? (
-            <Button type="button" size="sm" variant="outline" onClick={onOpenCloud}>
-              <Cloud />
-              云端设备审批与标签
-            </Button>
-          ) : null
+          <>
+            {onNavigate ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => onNavigate("topology")}
+              >
+                <Network />
+                拓扑雷达视图
+              </Button>
+            ) : null}
+            {onNavigate ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => onNavigate("cloud")}
+              >
+                <Cloud />
+                云端审批与标签
+              </Button>
+            ) : null}
+          </>
         }
       />
 
@@ -223,19 +252,13 @@ export function DevicesPage({
             </div>
             <div className="flex flex-wrap gap-2">
               {onConnect && backend !== "NeedsLogin" ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={busy}
-                  onClick={onConnect}
-                >
+                <Button size="sm" disabled={busy} onClick={onConnect}>
                   <Power />
                   连接组网
                 </Button>
               ) : null}
               {onLogin ? (
                 <Button
-                  type="button"
                   size="sm"
                   variant="outline"
                   disabled={busy}
@@ -255,31 +278,35 @@ export function DevicesPage({
           <div className="relative min-w-52 flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
-              className="pr-7 pl-8"
-              placeholder="搜索主机名、MagicDNS、组网 IP、用户或标签…"
+              className="pr-8 pl-8"
+              placeholder="搜索主机名、组网 DNS、100.x IP、子网路由或标签…"
               value={q}
               onChange={(e) => setQ(e.target.value)}
             />
             {q ? (
-              <button
-                type="button"
-                aria-label="清空搜索"
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label="清空搜索关键词"
                 onClick={() => setQ("")}
-                className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer rounded p-0.5 text-muted-foreground hover:text-foreground"
+                className="absolute top-1/2 right-1.5 -translate-y-1/2 text-muted-foreground"
               >
                 <X className="size-3.5" />
-              </button>
+              </Button>
             ) : null}
           </div>
 
-          <Select value={sortBy} onValueChange={(v) => setSortBy(v as SortMode)}>
-            <SelectTrigger size="default" className="w-34">
+          <Select
+            value={sortBy}
+            onValueChange={(v: string) => setSortBy(v as SortMode)}
+          >
+            <SelectTrigger size="default" className="w-38 text-xs">
               <SelectValue placeholder="排序方式" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="online">在线优先</SelectItem>
-              <SelectItem value="name">按名称排序</SelectItem>
-              <SelectItem value="traffic">按累计流量</SelectItem>
+              <SelectItem value="online">在线优先排序</SelectItem>
+              <SelectItem value="name">按主机名排序</SelectItem>
+              <SelectItem value="traffic">按累计流量排序</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -294,7 +321,13 @@ export function DevicesPage({
             { value: "direct", label: "直连", count: counts.direct },
             { value: "derp", label: "DERP 中继", count: counts.derp },
             ...(counts.peerRelay > 0
-              ? [{ value: "peer-relay" as const, label: "节点中继", count: counts.peerRelay }]
+              ? [
+                  {
+                    value: "peer-relay" as const,
+                    label: "节点中继",
+                    count: counts.peerRelay,
+                  },
+                ]
               : []),
             { value: "offline", label: "离线", count: counts.offline },
             { value: "tagged", label: "有标签", count: counts.tagged },
@@ -304,58 +337,80 @@ export function DevicesPage({
 
       <div
         className={cn(
-          "space-y-2 transition-opacity",
+          "transition-opacity",
           (q !== deferredQ || filterPending) && "opacity-70",
         )}
       >
-        {visibleSlice.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-muted/20 py-10 text-xs text-muted-foreground">
-            <span>没有匹配当前筛选条件的设备</span>
-            {filter !== "all" || q ? (
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                onClick={() => {
-                  setQ("");
-                  applyFilter("all");
-                }}
-              >
-                重置筛选条件
-              </Button>
-            ) : null}
+        {filteredList.length === 0 ? (
+          <EmptyState
+            icon={<Laptop className="size-4" />}
+            title="没有匹配当前筛选条件的设备"
+            description="可尝试清空搜索词或切换上方路径筛选标签。"
+            action={
+              filter !== "all" || q ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => {
+                    setQ("");
+                    applyFilter("all");
+                  }}
+                >
+                  重置筛选条件
+                </Button>
+              ) : undefined
+            }
+          />
+        ) : useVirtual ? (
+          <div
+            ref={scrollParentRef}
+            className="max-h-[calc(100dvh-16.5rem)] overflow-y-auto pr-1"
+          >
+            <div
+              className="relative w-full"
+              style={{ height: `${virtualizer.getTotalSize()}px` }}
+            >
+              {virtualizer.getVirtualItems().map((vRow: { index: number; start: number }) => {
+                const p = filteredList[vRow.index];
+                const rowKey = p.id || p.dnsName || `${p.hostname}-${vRow.index}`;
+                return (
+                  <div
+                    key={rowKey}
+                    data-index={vRow.index}
+                    ref={virtualizer.measureElement}
+                    className="absolute top-0 left-0 w-full pb-2"
+                    style={{ transform: `translateY(${vRow.start}px)` }}
+                  >
+                    <DeviceCardRow
+                      peer={p}
+                      busy={busy}
+                      derpNames={derpNames}
+                      rate={peerRates[p.id]}
+                      onInspect={onInspectPeer}
+                      onUseExit={onUseExit}
+                    />
+                  </div>
+                );
+              })}
+            </div>
           </div>
         ) : (
-          <>
-            {visibleSlice.map((p, idx) => {
+          <div className="space-y-2">
+            {filteredList.map((p, idx) => {
               const rowKey = p.id || p.dnsName || `${p.hostname}-${idx}`;
               return (
                 <DeviceCardRow
                   key={rowKey}
                   peer={p}
                   busy={busy}
-                  expanded={openKey === rowKey}
-                  onToggleExpand={() =>
-                    setOpenKey((cur) => (cur === rowKey ? null : rowKey))
-                  }
+                  derpNames={derpNames}
+                  rate={peerRates[p.id]}
+                  onInspect={onInspectPeer}
                   onUseExit={onUseExit}
                 />
               );
             })}
-
-            {filteredList.length > visibleCount ? (
-              <div className="flex justify-center pt-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setVisibleCount((c) => c + PAGE_BATCH)}
-                >
-                  继续加载（剩余 {filteredList.length - visibleCount} 台）
-                </Button>
-              </div>
-            ) : null}
-          </>
+          </div>
         )}
       </div>
     </PageContainer>

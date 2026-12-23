@@ -1,13 +1,14 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Bot, Check, Copy, TriangleAlert, X } from "lucide-react";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { CodeBlock } from "@/components/ui/code";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   buildAiErrorReport,
-  copyText,
   redactDiagnosticText,
   type ErrorReportInput,
 } from "@/lib/errorReport";
+import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { cn } from "@/lib/utils";
 
 export function ErrorReportCard({
@@ -24,7 +25,7 @@ export function ErrorReportCard({
   onDismiss?: () => void;
   className?: string;
 }) {
-  const [copied, setCopied] = useState(false);
+  const { copiedKey, copyWithFeedback } = useCopyFeedback<"report" | "msg">();
 
   const backendState = status?.backendState;
   const selfHost = status?.selfHost;
@@ -68,6 +69,8 @@ export function ErrorReportCard({
 
   if (!message?.trim()) return null;
 
+  const redactedMsg = redactDiagnosticText(message.trim());
+
   return (
     <div
       role="alert"
@@ -85,7 +88,6 @@ export function ErrorReportCard({
             <p className="text-xs font-semibold text-destructive">{title}</p>
             {onDismiss ? (
               <Button
-                type="button"
                 size="icon-xs"
                 variant="ghost"
                 aria-label="关闭错误提示"
@@ -96,41 +98,34 @@ export function ErrorReportCard({
             ) : null}
           </div>
 
-          <pre className="max-h-36 overflow-auto rounded-md border border-destructive/20 bg-card p-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-foreground">
-            {redactDiagnosticText(message.trim())}
-          </pre>
+          <ScrollArea className="max-h-36 rounded-md border border-destructive/20 bg-card">
+            <CodeBlock className="p-2.5 text-foreground">
+              {redactedMsg}
+            </CodeBlock>
+          </ScrollArea>
 
           <div className="flex flex-wrap items-center gap-2">
             <Button
-              type="button"
               size="xs"
               onClick={() =>
-                void copyText(report).then((ok) => {
-                  if (ok) {
-                    setCopied(true);
-                    toast.success("已复制脱敏诊断报告");
-                    window.setTimeout(() => setCopied(false), 2000);
-                  } else {
-                    toast.error("复制失败");
-                  }
-                })
+                void copyWithFeedback(
+                  report,
+                  "report",
+                  "已复制脱敏诊断报告",
+                )
               }
             >
-              {copied ? <Check /> : <Bot />}
-              {copied ? "已复制诊断报告" : "复制脱敏诊断"}
+              {copiedKey === "report" ? <Check /> : <Bot />}
+              {copiedKey === "report" ? "已复制诊断报告" : "复制脱敏诊断"}
             </Button>
             <Button
-              type="button"
               size="xs"
               variant="outline"
               onClick={() =>
-                void copyText(redactDiagnosticText(message.trim())).then((ok) => {
-                  if (ok) toast.success("已复制错误摘要");
-                  else toast.error("复制失败");
-                })
+                void copyWithFeedback(redactedMsg, "msg", "已复制错误摘要")
               }
             >
-              <Copy />
+              {copiedKey === "msg" ? <Check /> : <Copy />}
               复制错误摘要
             </Button>
           </div>

@@ -1,18 +1,23 @@
 import { useCallback, useMemo, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { AppShell, type PageId } from "@/components/AppShell";
+import { CommandPalette } from "@/components/CommandPalette";
 import type { DeviceDrillFilter } from "@/components/ConclusionStrip";
+import { PeerInspectorDrawer } from "@/components/devices/PeerInspectorDrawer";
 import { ErrorReportCard } from "@/components/ErrorReportCard";
 import { KernelBanner } from "@/components/KernelBanner";
 import { PAGE_LOADERS, PageRouter } from "@/components/PageRouter";
 import { Badge } from "@/components/ui/badge";
 import { Toaster } from "@/components/ui/sonner";
+import { Hint } from "@/components/ui/tooltip";
 import { safeOpenUrl } from "@/lib/desktop";
-import { PREF_LABELS, tsApi } from "@/lib/tailscale";
+import { PREF_LABELS, tsApi, type PeerView } from "@/lib/tailscale";
 import { useTailscaleRuntime } from "@/lib/useTailscaleRuntime";
 
 export default function App() {
   const [page, setPage] = useState<PageId>("overview");
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [inspectedPeer, setInspectedPeer] = useState<PeerView | null>(null);
   const [deviceFilterPreset, setDeviceFilterPreset] =
     useState<DeviceDrillFilter>("all");
   const [navPending, startNavTransition] = useTransition();
@@ -42,6 +47,9 @@ export default function App() {
   const {
     status,
     kernel,
+    telemetry,
+    derpNames,
+    waitingFilesCount,
     manualRefreshing,
     pendingAction,
     actionBusy,
@@ -54,6 +62,15 @@ export default function App() {
     browserLogin,
     cancelLoginWatch,
   } = useTailscaleRuntime(goPage);
+
+  // 保持已打开抽屉内的节点对象随最新状态自动刷新
+  const liveInspectedPeer = useMemo(() => {
+    if (!inspectedPeer) return null;
+    if (inspectedPeer.id === "__self__") return inspectedPeer;
+    return (
+      status?.peers.find((p) => p.id === inspectedPeer.id) || inspectedPeer
+    );
+  }, [inspectedPeer, status?.peers]);
 
   const handleSetPref = useCallback(
     (flag: string, value: boolean) => {
@@ -106,17 +123,17 @@ export default function App() {
     );
   }, [status?.adminUrl]);
 
+  const isRunning = status?.backendState === "Running";
   const accountHint = status?.account.loginName || status?.account.displayName;
   const sidebarFooter = useMemo(
     () => (
       <div className="space-y-1">
         {accountHint ? (
-          <p
-            className="truncate text-xs font-medium text-foreground"
-            title={accountHint}
-          >
-            {accountHint}
-          </p>
+          <Hint content={accountHint} side="right">
+            <p className="truncate text-xs font-medium text-foreground">
+              {accountHint}
+            </p>
+          </Hint>
         ) : (
           <p className="text-xs text-muted-foreground">未登录账号</p>
         )}
@@ -136,7 +153,12 @@ export default function App() {
         page={page}
         onPage={goPage}
         onPrefetch={prefetchPage}
+        onOpenCommand={() => setCommandOpen(true)}
         pending={navPending}
+        rxBps={telemetry.rxBps}
+        txBps={telemetry.txBps}
+        waitingFilesCount={waitingFilesCount}
+        healthAlertsCount={status?.health?.length ?? 0}
         footer={sidebarFooter}
       >
         {error ? (
@@ -163,15 +185,18 @@ export default function App() {
           page={page}
           status={status}
           kernel={kernel}
+          telemetry={telemetry}
+          derpNames={derpNames}
           actionBusy={actionBusy}
           manualRefreshing={manualRefreshing}
           pendingAction={pendingAction}
           deviceFilterPreset={deviceFilterPreset}
           onFilterChange={setDeviceFilterPreset}
           onDrillDevices={drillDevices}
+          onInspectPeer={setInspectedPeer}
           onNavigate={goPage}
           onRefresh={() => void refresh({ silent: false })}
-          onToggleRunning={(want) =>
+          onToggleRunning={(want: boolean) =>
             runAction("toggle-running", () => tsApi.setRunning(want), {
               ok: want ? "已连接到组网" : "已断开组网连接",
               label: want ? "连接组网" : "断开组网",
@@ -188,13 +213,13 @@ export default function App() {
           onStopKernel={stopKernel}
           onLogin={browserLogin}
           onLogout={handleLogout}
-          onReauth={(srv) =>
+          onReauth={(srv?: string) =>
             void runAction("auth-reauth", () => tsApi.forceReauth(srv), {
               label: "重新验证身份",
             })
           }
           onOpenAdmin={openAdminConsole}
-          onSetExit={(t) =>
+          onSetExit={(t: string | null) =>
             void runAction("set-exit", () => tsApi.setExitNode(t), {
               ok: t
                 ? t === "auto:any"
@@ -204,7 +229,7 @@ export default function App() {
               label: "切换出口节点",
             })
           }
-          onUseExitFromDevices={(t) =>
+          onUseExitFromDevices={(t: string) =>
             void runAction("set-exit", () => tsApi.setExitNode(t), {
               ok: `已将出口节点切换为 ${t}`,
               label: "设置出口节点",
@@ -212,20 +237,26 @@ export default function App() {
           }
           onPref={handleSetPref}
           onStringPref={handleSetStringPref}
-          onFileSend={(paths, target) =>
+          onFileSend={(paths: string[], target: string) =>
             runAction("file-send", () => tsApi.fileSend(paths, target), {
               label: "发送文件",
               rethrow: true,
             })
           }
-          onFileReceive={(dir, conflict) =>
+          onFileReceive={(dir: string, conflict: string) =>
             runAction("file-receive", () => tsApi.fileReceive(dir, conflict), {
               label: "收取文件",
               rethrow: true,
             })
           }
           onServeStatus={() => tsApi.serveStatus()}
-          onServePublish={(target, path, funnel, listenPort, protocol) =>
+          onServePublish={(
+            target: string,
+            path: string,
+            funnel: boolean,
+            listenPort?: string,
+            protocol?: string,
+          ) =>
             runAction(
               "serve-publish",
               () =>
@@ -245,7 +276,12 @@ export default function App() {
               },
             )
           }
-          onServeRemove={(listenPort, protocol, path, funnel) =>
+          onServeRemove={(
+            listenPort: string,
+            protocol: string,
+            path: string,
+            funnel: boolean,
+          ) =>
             runAction(
               "serve-remove",
               () => tsApi.serveRemove(listenPort, protocol, path, funnel),
@@ -256,7 +292,7 @@ export default function App() {
               },
             )
           }
-          onServeReset={(funnel) =>
+          onServeReset={(funnel: boolean) =>
             runAction("serve-reset", () => tsApi.serveReset(funnel), {
               ok: funnel
                 ? "已清空全部公网暴露 (Funnel) 映射"
@@ -267,6 +303,46 @@ export default function App() {
           }
         />
       </AppShell>
+
+      <PeerInspectorDrawer
+        peer={liveInspectedPeer}
+        open={liveInspectedPeer !== null}
+        derpNames={derpNames}
+        rate={
+          liveInspectedPeer ? telemetry.peerRates[liveInspectedPeer.id] : undefined
+        }
+        onOpenChange={(open) => {
+          if (!open) setInspectedPeer(null);
+        }}
+        onUseExit={(t) =>
+          void runAction("set-exit", () => tsApi.setExitNode(t), {
+            ok: `已将出口节点切换为 ${t}`,
+            label: "设置出口节点",
+          })
+        }
+        onNavigate={goPage}
+      />
+
+      <CommandPalette
+        open={commandOpen}
+        onOpenChange={setCommandOpen}
+        running={isRunning}
+        peers={status?.peers || []}
+        onNavigate={goPage}
+        onInspectPeer={setInspectedPeer}
+        onRefresh={() => void refresh({ silent: false })}
+        onToggleConnect={() =>
+          void runAction(
+            "toggle-running",
+            () => tsApi.setRunning(!isRunning),
+            {
+              ok: !isRunning ? "已连接到组网" : "已断开组网连接",
+              label: !isRunning ? "连接组网" : "断开组网",
+            },
+          )
+        }
+      />
+
       <Toaster position="top-center" />
     </>
   );

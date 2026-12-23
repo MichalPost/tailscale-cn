@@ -21,6 +21,7 @@ src-tauri/gen/schemas
 src-tauri/resources/kernel/*.exe
 src-tauri/resources/kernel/*.dll
 src-tauri/resources/kernel/VERSION.txt
+src-tauri/resources/kernel/LICENSE-TAILSCALE.txt
 
 # Env / secrets
 .env

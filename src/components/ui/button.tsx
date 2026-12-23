@@ -5,7 +5,7 @@ import { Slot } from "radix-ui";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "group/button inline-flex shrink-0 items-center justify-center rounded-md border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-colors outline-none select-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "group/button inline-flex shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-colors outline-none select-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
@@ -15,8 +15,7 @@ const buttonVariants = cva(
           "border-border bg-card text-foreground shadow-2xs hover:bg-muted hover:text-foreground",
         secondary:
           "bg-secondary text-secondary-foreground hover:bg-[color-mix(in_oklch,var(--secondary)_92%,var(--foreground))]",
-        ghost:
-          "text-foreground/85 hover:bg-muted hover:text-foreground",
+        ghost: "text-foreground/85 hover:bg-muted hover:text-foreground",
         destructive:
           "border-destructive/35 bg-destructive-subtle text-destructive hover:bg-destructive hover:text-destructive-foreground",
         "destructive-solid":
@@ -48,6 +47,7 @@ function Button({
   asChild = false,
   loading = false,
   disabled,
+  type = "button",
   children,
   ...props
 }: React.ComponentProps<"button"> &
@@ -74,6 +74,7 @@ function Button({
       data-slot="button"
       data-variant={variant}
       data-size={size}
+      type={type}
       disabled={disabled || loading}
       className={cn(buttonVariants({ variant, size, className }))}
       {...props}
@@ -84,4 +85,26 @@ function Button({
   );
 }
 
-export { Button, buttonVariants };
+/**
+ * 设计系统底层无样式可交互按钮原语：
+ * 供导航项、分段切换器、设备卡片与色板选择器复用，确保全站业务代码零裸写原生 <button>。
+ */
+function PrimitiveButton({
+  className,
+  type = "button",
+  ...props
+}: React.ComponentProps<"button">) {
+  return (
+    <button
+      data-slot="primitive-button"
+      type={type}
+      className={cn(
+        "cursor-pointer outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+export { Button, buttonVariants, PrimitiveButton };

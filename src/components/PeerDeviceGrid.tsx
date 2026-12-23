@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { Laptop, Server, Smartphone } from "lucide-react";
+import { EmptyState, SurfaceAction } from "@/components/console/ActionPrimitives";
 import { PathBadge } from "@/components/console/PathBadge";
 import { Badge } from "@/components/ui/badge";
 import type { PeerView } from "@/lib/tailscale";
@@ -56,11 +57,7 @@ export function PeerDeviceGrid({
   }, [peers, taildropOnly]);
 
   if (!online.length) {
-    return (
-      <div className="rounded-lg border border-dashed border-border bg-muted/25 px-4 py-8 text-center text-xs text-muted-foreground">
-        {emptyHint}
-      </div>
-    );
+    return <EmptyState title="未发现在线对端设备" description={emptyHint} />;
   }
 
   return (
@@ -76,19 +73,18 @@ export function PeerDeviceGrid({
             taildropOnly && (p.tags.length > 0 || p.isSelfUser === false);
 
           return (
-            <button
+            <SurfaceAction
               key={p.id || p.dnsName}
-              type="button"
               disabled={disabled || restricted}
               aria-pressed={active}
               onClick={() => onSelect(p)}
-              title={
+              hint={
                 restricted
-                  ? "Taildrop 官方限制仅允许发送给同一账号下的个人设备（不含带 Tag 的服务器或他人共享设备）"
-                  : `点击发送至 ${name}`
+                  ? "Taildrop 协议仅允许投递至同一账号名下的个人设备（不含带 Tag 的服务器或跨账号共享设备）"
+                  : `点击立即加密投递至 ${name}`
               }
               className={cn(
-                "flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-55",
+                "flex items-start gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors",
                 active
                   ? "border-primary bg-accent/55"
                   : "border-border bg-card hover:border-primary/45 hover:bg-muted/35",
@@ -122,7 +118,7 @@ export function PeerDeviceGrid({
                   </Badge>
                 ) : null}
               </span>
-            </button>
+            </SurfaceAction>
           );
         })}
       </div>

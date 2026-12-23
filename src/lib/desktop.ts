@@ -10,6 +10,11 @@ import { load } from "@tauri-apps/plugin-store";
 import { check } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { isTauriRuntime } from "@/lib/tailscale";
+import {
+  COLOR_THEME_STORAGE_KEY,
+  isValidColorTheme,
+  type ColorThemeId,
+} from "@/lib/theme";
 
 const STORE = "tailcn-settings.json";
 
@@ -28,6 +33,50 @@ export async function safeOpenUrl(url: string): Promise<void> {
     return;
   }
   await openUrl(trimmed);
+}
+
+export async function getStoredColorTheme(): Promise<ColorThemeId | null> {
+  try {
+    const s = await settings();
+    if (!s) return null;
+    const saved = await s.get<string>("colorTheme");
+    return isValidColorTheme(saved) ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setStoredColorTheme(id: ColorThemeId): Promise<void> {
+  try {
+    localStorage.setItem(COLOR_THEME_STORAGE_KEY, id);
+  } catch {
+    /* ignore storage error */
+  }
+  try {
+    const s = await settings();
+    await s?.set("colorTheme", id);
+  } catch {
+    /* ignore store error */
+  }
+}
+
+export async function getStoredShortcutEnabled(): Promise<boolean> {
+  try {
+    const s = await settings();
+    if (!s) return true;
+    return (await s.get<boolean>("shortcutEnabled")) ?? true;
+  } catch {
+    return true;
+  }
+}
+
+export async function setStoredShortcutEnabled(on: boolean): Promise<void> {
+  try {
+    const s = await settings();
+    await s?.set("shortcutEnabled", on);
+  } catch {
+    /* ignore */
+  }
 }
 
 export async function getAutostart(): Promise<boolean> {

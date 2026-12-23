@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { AlertTriangle, Plus, Sparkles } from "lucide-react";
+import { CheckCircle2, Plus, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -8,13 +8,18 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { InlineCode } from "@/components/ui/code";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Hint } from "@/components/ui/tooltip";
 import {
   PRESETS,
   parseAclPolicy,
-  stringifyAclPolicy,
+  type AclGrant,
   type AclPolicy,
+  type AclRule,
+  type AclSsh,
 } from "@/lib/aclPolicy";
+import { applyPolicyDiffLossless } from "@/lib/hujsonPreserve";
 import {
   AclRuleCard,
   GrantCard,
@@ -22,6 +27,11 @@ import {
   NamedListEditor,
   SshCard,
 } from "@/pages/cloud/AclEditorParts";
+import {
+  AclSimulatorPanel,
+  AutoApproversEditor,
+  NodeAttrsEditor,
+} from "@/pages/cloud/AclExtraEditors";
 
 export function AclVisualEditor({
   text,
@@ -32,13 +42,8 @@ export function AclVisualEditor({
   onChange: (next: string) => void;
   disabled?: boolean;
 }) {
-  // 直接从源码派生状态，彻底消除 useEffect 双重重渲染
   const parsed = useMemo(() => parseAclPolicy(text), [text]);
   const [tab, setTab] = useState("grants");
-
-  const commit = (next: AclPolicy) => {
-    onChange(stringifyAclPolicy(next));
-  };
 
   if (!parsed.ok) {
     return (
@@ -57,17 +62,23 @@ export function AclVisualEditor({
   const grants = policy.grants || [];
   const acls = policy.acls || [];
   const ssh = policy.ssh || [];
+  const nodeAttrs = policy.nodeAttrs || [];
+  const autoApprovers = policy.autoApprovers || {};
+
+  // 使用 jsonc-parser AST 局部补丁：100% 保留用户源码中的 // 与 /* */ 注释
+  const commit = (next: AclPolicy) => {
+    onChange(applyPolicyDiffLossless(text, policy, next));
+  };
 
   return (
     <div className="space-y-3.5">
       {parsed.hasComments ? (
-        <div className="flex items-start gap-2.5 rounded-md border border-warning/40 bg-warning-subtle/50 px-3 py-2.5 text-xs text-warning-subtle-foreground">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" />
+        <div className="flex items-start gap-2.5 rounded-md border border-success/35 bg-success-subtle/50 px-3 py-2 text-xs text-foreground">
+          <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" />
           <p className="leading-relaxed">
-            检测到当前策略包含 HuJSON 行注释（<code className="font-mono">//</code> 或{" "}
-            <code className="font-mono">/* */</code>）。在图形模式中增删规则会重新序列化为标准格式并移除注释（所有扩展字段如{" "}
-            <code className="font-mono">nodeAttrs</code>、<code className="font-mono">autoApprovers</code>、<code className="font-mono">postures</code>{" "}
-            将无损保留）；如需保留行内注释请直接在「HuJSON 源码」模式编辑。
+            已启用 <InlineCode>jsonc-parser</InlineCode> 无损 AST 增量补丁引擎：在图形模式中增删改任何规则，均会
+            <strong> 100% 原地保留</strong> 你在 HuJSON 中编写的全部{" "}
+            <InlineCode>//</InlineCode> 与 <InlineCode>/* */</InlineCode> 注释。
           </p>
         </div>
       ) : null}
@@ -78,34 +89,41 @@ export function AclVisualEditor({
         </div>
       ) : null}
 
-      <Card>
-        <CardHeader>
+      <Card size="sm">
+        <CardHeader className="pb-1.5">
           <div className="flex items-center gap-2">
             <Sparkles className="size-4 text-primary" />
-            <CardTitle>常用零信任策略模板</CardTitle>
+            <CardTitle>一键零信任场景预设模板</CardTitle>
           </div>
-          <CardDescription>一键幂等追加预设规则（已存在相同规则时自动去重，绝不覆盖现有配置）。</CardDescription>
+          <CardDescription>
+            幂等注入常用规则（含一键开通 Taildrive 网盘与 Funnel 公网暴露，自动去重且保留全部手写注释）。
+          </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap gap-2">
           {PRESETS.map((p) => (
-            <Button
-              key={p.id}
-              type="button"
-              size="xs"
-              variant="secondary"
-              disabled={disabled}
-              title={p.desc}
-              onClick={() => commit(p.apply(policy))}
-            >
-              + {p.title}
-            </Button>
+            <Hint key={p.id} content={p.desc}>
+              <Button
+                size="xs"
+                variant="secondary"
+                disabled={disabled}
+                onClick={() => commit(p.apply(policy))}
+              >
+                + {p.title}
+              </Button>
+            </Hint>
           ))}
         </CardContent>
       </Card>
 
       <Tabs value={tab} onValueChange={setTab}>
-        <TabsList className="flex h-auto flex-wrap gap-1">
+        <TabsList>
           <TabsTrigger value="grants">访问授权 ({grants.length})</TabsTrigger>
+          <TabsTrigger value="nodeAttrs">
+            节点属性 ({nodeAttrs.length})
+          </TabsTrigger>
+          <TabsTrigger value="approvers">
+            自动审批 ({Object.keys(autoApprovers.routes || {}).length})
+          </TabsTrigger>
           <TabsTrigger value="groups">
             用户组 ({Object.keys(policy.groups || {}).length})
           </TabsTrigger>
@@ -116,7 +134,8 @@ export function AclVisualEditor({
             主机别名 ({Object.keys(policy.hosts || {}).length})
           </TabsTrigger>
           <TabsTrigger value="ssh">SSH ({ssh.length})</TabsTrigger>
-          <TabsTrigger value="acls">传统规则 ({acls.length})</TabsTrigger>
+          <TabsTrigger value="acls">传统 ACL ({acls.length})</TabsTrigger>
+          <TabsTrigger value="simulator">连通推演矩阵</TabsTrigger>
         </TabsList>
 
         <TabsContent value="grants" className="space-y-3">
@@ -129,7 +148,7 @@ export function AclVisualEditor({
               grant={g}
               index={i}
               disabled={disabled}
-              onChange={(next) => {
+              onChange={(next: AclGrant) => {
                 const list = [...grants];
                 list[i] = next;
                 commit({ ...policy, grants: list });
@@ -140,7 +159,6 @@ export function AclVisualEditor({
             />
           ))}
           <Button
-            type="button"
             size="sm"
             disabled={disabled}
             onClick={() =>
@@ -162,6 +180,22 @@ export function AclVisualEditor({
           </Button>
         </TabsContent>
 
+        <TabsContent value="nodeAttrs">
+          <NodeAttrsEditor
+            nodeAttrs={nodeAttrs}
+            disabled={disabled}
+            onChange={(next) => commit({ ...policy, nodeAttrs: next })}
+          />
+        </TabsContent>
+
+        <TabsContent value="approvers">
+          <AutoApproversEditor
+            approvers={autoApprovers}
+            disabled={disabled}
+            onChange={(next) => commit({ ...policy, autoApprovers: next })}
+          />
+        </TabsContent>
+
         <TabsContent value="groups">
           <NamedListEditor
             title="用户组 (Groups)"
@@ -170,7 +204,9 @@ export function AclVisualEditor({
             keyPrefix="group:"
             keyPlaceholder="输入组名，如 engineering"
             disabled={disabled}
-            onChange={(groups) => commit({ ...policy, groups })}
+            onChange={(groups: Record<string, string[]>) =>
+              commit({ ...policy, groups })
+            }
           />
         </TabsContent>
 
@@ -182,7 +218,9 @@ export function AclVisualEditor({
             keyPrefix="tag:"
             keyPlaceholder="输入标签名，如 server"
             disabled={disabled}
-            onChange={(tagOwners) => commit({ ...policy, tagOwners })}
+            onChange={(tagOwners: Record<string, string[]>) =>
+              commit({ ...policy, tagOwners })
+            }
           />
         </TabsContent>
 
@@ -190,7 +228,9 @@ export function AclVisualEditor({
           <HostsEditor
             hosts={policy.hosts || {}}
             disabled={disabled}
-            onChange={(hosts) => commit({ ...policy, hosts })}
+            onChange={(hosts: Record<string, string>) =>
+              commit({ ...policy, hosts })
+            }
           />
         </TabsContent>
 
@@ -204,7 +244,7 @@ export function AclVisualEditor({
               rule={r}
               index={i}
               disabled={disabled}
-              onChange={(next) => {
+              onChange={(next: AclSsh) => {
                 const list = [...ssh];
                 list[i] = next;
                 commit({ ...policy, ssh: list });
@@ -215,7 +255,6 @@ export function AclVisualEditor({
             />
           ))}
           <Button
-            type="button"
             size="sm"
             disabled={disabled}
             onClick={() =>
@@ -248,7 +287,7 @@ export function AclVisualEditor({
               rule={r}
               index={i}
               disabled={disabled}
-              onChange={(next) => {
+              onChange={(next: AclRule) => {
                 const list = [...acls];
                 list[i] = next;
                 commit({ ...policy, acls: list });
@@ -259,7 +298,6 @@ export function AclVisualEditor({
             />
           ))}
           <Button
-            type="button"
             size="sm"
             disabled={disabled}
             onClick={() =>
@@ -279,6 +317,10 @@ export function AclVisualEditor({
             <Plus />
             添加传统 ACL
           </Button>
+        </TabsContent>
+
+        <TabsContent value="simulator">
+          <AclSimulatorPanel policy={policy} />
         </TabsContent>
       </Tabs>
     </div>

@@ -12,6 +12,7 @@ import {
   Server,
 } from "lucide-react";
 import { toast } from "sonner";
+import { SurfaceAction } from "@/components/console/ActionPrimitives";
 import { InlineConfirmButton } from "@/components/console/InlineConfirmButton";
 import { PageContainer, PageHeader } from "@/components/console/PageHeader";
 import { Badge } from "@/components/ui/badge";
@@ -23,8 +24,15 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { InlineCode } from "@/components/ui/code";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Hint } from "@/components/ui/tooltip";
 import { safeOpenUrl } from "@/lib/desktop";
 import { copyText, redactDiagnosticText } from "@/lib/errorReport";
 import {
@@ -32,6 +40,7 @@ import {
   keyExpiryLabel,
   type StatusView,
 } from "@/lib/tailscale";
+import { HeadscaleUrlSchema, validateField } from "@/lib/validators";
 
 const OFFICIAL_CONTROL = "https://controlplane.tailscale.com";
 
@@ -78,11 +87,14 @@ export function AccountPage({
     status?.account.displayName || status?.account.loginName || "未登录账号";
   const initials = displayName.slice(0, 2).toUpperCase();
 
-  const serverInvalid =
-    loginServer.trim().length > 0 &&
-    !/^https?:\/\/[^\s]+$/i.test(loginServer.trim());
+  const serverErr = loginServer.trim()
+    ? validateField(HeadscaleUrlSchema, loginServer)
+    : null;
+  const serverInvalid = Boolean(serverErr);
 
-  const effectiveServer = showCustomServer ? loginServer.trim() || undefined : undefined;
+  const effectiveServer = showCustomServer
+    ? loginServer.trim() || undefined
+    : undefined;
 
   return (
     <PageContainer>
@@ -113,7 +125,6 @@ export function AccountPage({
             </div>
             <div className="flex flex-wrap gap-2">
               <Button
-                type="button"
                 size="sm"
                 onClick={() =>
                   void safeOpenUrl(status.authUrl).catch((e) =>
@@ -125,7 +136,6 @@ export function AccountPage({
                 在浏览器中打开授权页
               </Button>
               <Button
-                type="button"
                 size="sm"
                 variant="outline"
                 onClick={async () => {
@@ -146,19 +156,20 @@ export function AccountPage({
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="flex size-10 shrink-0 items-center justify-center rounded-full border border-primary/25 bg-accent font-semibold text-xs text-accent-foreground">
+              <div className="flex size-10 shrink-0 items-center justify-center rounded-full border border-primary/25 bg-accent text-xs font-semibold text-accent-foreground">
                 {initials}
               </div>
               <div className="space-y-0.5">
                 <CardTitle>{displayName}</CardTitle>
                 <CardDescription>
-                  {status?.account.loginName || "点击下方「浏览器登录」绑定你的组网身份"}
+                  {status?.account.loginName ||
+                    "点击下方「浏览器登录」绑定你的组网身份"}
                 </CardDescription>
               </div>
             </div>
             {expiryText ? (
               <Badge variant={status?.selfExpired ? "destructive" : "warning"}>
-                <KeyRound className="size-3" />
+                <KeyRound />
                 {expiryText}
               </Badge>
             ) : loggedIn ? (
@@ -172,17 +183,16 @@ export function AccountPage({
             <div className="space-y-0.5">
               <span className="text-muted-foreground">组网域名 (Tailnet)</span>
               <p className="truncate font-mono font-medium text-foreground">
-                {status?.magicDnsSuffix || "—"}
+                {status?.currentTailnet?.name || status?.magicDnsSuffix || "—"}
               </p>
             </div>
             <div className="space-y-0.5">
               <span className="text-muted-foreground">控制面地址 (Control URL)</span>
-              <p
-                className="truncate font-mono font-medium text-foreground"
-                title={currentControl || OFFICIAL_CONTROL}
-              >
-                {currentControl || OFFICIAL_CONTROL}
-              </p>
+              <Hint content={currentControl || OFFICIAL_CONTROL}>
+                <p className="truncate font-mono font-medium text-foreground">
+                  {currentControl || OFFICIAL_CONTROL}
+                </p>
+              </Hint>
             </div>
             <div className="space-y-0.5">
               <span className="text-muted-foreground">本机密钥到期时间</span>
@@ -196,52 +206,51 @@ export function AccountPage({
             </div>
           </div>
 
-          <div className="rounded-md border border-border bg-card p-3">
-            <button
-              type="button"
-              onClick={() => setShowCustomServer((v) => !v)}
-              className="flex w-full cursor-pointer items-center justify-between gap-2 text-left text-xs font-medium text-foreground"
-            >
-              <span className="flex items-center gap-2">
-                <Server className="size-3.5 text-primary" />
-                自定义控制服务器（Headscale / 企业私有控制面）
-                {isCustomControl ? (
-                  <Badge variant="info">当前使用自定义控制面</Badge>
-                ) : null}
-              </span>
-              {showCustomServer ? (
-                <ChevronUp className="size-4 text-muted-foreground" />
-              ) : (
-                <ChevronDown className="size-4 text-muted-foreground" />
-              )}
-            </button>
+          <Collapsible
+            open={showCustomServer}
+            onOpenChange={setShowCustomServer}
+            className="rounded-md border border-border bg-card p-3"
+          >
+            <CollapsibleTrigger asChild>
+              <SurfaceAction className="flex w-full items-center justify-between gap-2 text-left text-xs font-medium text-foreground">
+                <span className="flex flex-wrap items-center gap-2">
+                  <Server className="size-3.5 text-primary" />
+                  自定义控制服务器（Headscale / 企业私有控制面）
+                  {isCustomControl ? (
+                    <Badge variant="info">当前使用自定义控制面</Badge>
+                  ) : null}
+                </span>
+                {showCustomServer ? (
+                  <ChevronUp className="size-4 text-muted-foreground" />
+                ) : (
+                  <ChevronDown className="size-4 text-muted-foreground" />
+                )}
+              </SurfaceAction>
+            </CollapsibleTrigger>
 
-            {showCustomServer ? (
-              <div className="mt-3 space-y-1.5 border-t border-border/70 pt-3">
-                <Label htmlFor="login-server-url" className="text-xs">
-                  控制面 URL（对应 <code className="font-mono">--login-server</code>，留空则连接 Tailscale 官方控制面）
-                </Label>
-                <Input
-                  id="login-server-url"
-                  className="font-mono text-xs"
-                  placeholder="例如 https://headscale.example.com"
-                  value={loginServer}
-                  aria-invalid={serverInvalid}
-                  onChange={(e) => setLoginServer(e.target.value)}
-                />
-                {serverInvalid ? (
-                  <p className="text-xs text-destructive">
-                    请输入以 https:// 或 http:// 开头的完整控制服务器地址
-                  </p>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
+            <CollapsibleContent className="mt-3 space-y-1.5 border-t border-border/70 pt-3">
+              <Label htmlFor="login-server-url" className="flex-wrap text-xs">
+                <span>控制面 URL（对应</span>
+                <InlineCode>--login-server</InlineCode>
+                <span>，留空连接官方控制面）</span>
+              </Label>
+              <Input
+                id="login-server-url"
+                className="font-mono text-xs"
+                placeholder="例如 https://headscale.example.com"
+                value={loginServer}
+                aria-invalid={serverInvalid}
+                onChange={(e) => setLoginServer(e.target.value)}
+              />
+              {serverErr ? (
+                <p className="text-xs text-destructive">{serverErr}</p>
+              ) : null}
+            </CollapsibleContent>
+          </Collapsible>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <div className="flex flex-wrap items-center gap-2">
               <Button
-                type="button"
                 size="sm"
                 disabled={busy || serverInvalid}
                 onClick={() => onLogin(effectiveServer)}
@@ -251,7 +260,6 @@ export function AccountPage({
               </Button>
               {loggedIn ? (
                 <Button
-                  type="button"
                   size="sm"
                   variant="outline"
                   disabled={busy || serverInvalid}
@@ -282,15 +290,15 @@ export function AccountPage({
         <CardHeader>
           <CardTitle>组网全局治理入口</CardTitle>
           <CardDescription>
-            可直接在客户端内置的中文「云端管理」工作台完成设备审批、DNS、ACL 图形化编排与密钥发放，或打开网页管理后台。
+            可直接在内置中文「云端管理」工作台完成设备审批、分流 DNS、无损注释 ACL 编排与连通模拟器推演。
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap gap-2">
-          <Button type="button" size="sm" variant="secondary" onClick={onOpenCloud}>
+          <Button size="sm" variant="secondary" onClick={onOpenCloud}>
             <CloudCog />
             打开内置云端管理工作台
           </Button>
-          <Button type="button" size="sm" variant="outline" onClick={onOpenAdmin}>
+          <Button size="sm" variant="outline" onClick={onOpenAdmin}>
             <ExternalLink />
             打开网页管理后台
           </Button>

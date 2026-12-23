@@ -4,7 +4,6 @@ import {
   Bug,
   ExternalLink,
   Gauge,
-  Lock,
   Network,
   Radio,
   Search,
@@ -25,37 +24,52 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { safeOpenUrl } from "@/lib/desktop";
-import { tsApi, type LockGuide, type StatusView } from "@/lib/tailscale";
+import type { PageId } from "@/lib/pages";
+import {
+  tsApi,
+  type DoctorReportView,
+  type LockGuide,
+  type StatusView,
+} from "@/lib/tailscale";
 import { DerpLatencyCard } from "@/pages/tools/DerpLatencyCard";
+import {
+  NetworkDoctorCard,
+  TailnetLockCard,
+} from "@/pages/tools/DoctorAndLockCards";
 
 export function ToolsPage({
   status,
   busy,
+  derpNames = {},
+  onEnsureKernel,
+  onNavigate,
   onPref,
   onStringPref,
 }: {
   status: StatusView | null;
   busy: boolean;
+  derpNames?: Record<string, string>;
+  onEnsureKernel?: () => void;
+  onNavigate?: (page: PageId) => void;
   onPref: (flag: string, value: boolean) => void;
   onStringPref: (flag: string, value: string) => void;
 }) {
   const [runningKey, setRunningKey] = useState<string | null>(null);
+  const [doctor, setDoctor] = useState<DoctorReportView | null>(null);
 
   const [netcheckRaw, setNetcheckRaw] = useState("");
   const [probeTarget, setProbeTarget] = useState("");
   const [dnsTarget, setDnsTarget] = useState("");
   const [relayPort, setRelayPort] = useState("");
   const [relayDirty, setRelayDirty] = useState(false);
-
   const [lockGuide, setLockGuide] = useState<LockGuide | null>(null);
+
   const [consoleTitle, setConsoleTitle] = useState("诊断输出");
   const [consoleBody, setConsoleBody] = useState("");
   const [consoleErr, setConsoleErr] = useState(false);
 
   useEffect(() => {
-    if (!relayDirty) {
-      setRelayPort(status?.prefs.relayServerPort || "");
-    }
+    if (!relayDirty) setRelayPort(status?.prefs.relayServerPort || "");
   }, [relayDirty, status?.prefs.relayServerPort]);
 
   useEffect(() => {
@@ -64,6 +78,41 @@ export function ToolsPage({
       if (online) setProbeTarget(online.ips[0] || online.hostname);
     }
   }, [probeTarget, status?.peers]);
+
+  const runDoctor = async () => {
+    setRunningKey("doctor");
+    try {
+      const rep = await tsApi.doctorRun();
+      setDoctor(rep);
+      toast.success(`体检完成：健康评分 ${rep.score} / 100`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRunningKey(null);
+    }
+  };
+
+  const handleDoctorFix = async (fixAction: string) => {
+    setRunningKey(`fix:${fixAction}`);
+    try {
+      if (fixAction === "ensure_kernel") onEnsureKernel?.();
+      else if (fixAction === "enable_ip_forward") {
+        await tsApi.enableIpForward();
+        toast.success("已开启 Windows IP 转发");
+      } else if (fixAction === "ensure_webclient") {
+        await tsApi.ensureWebclient();
+        toast.success("已修复并启动 Windows WebClient 服务");
+      } else if (fixAction === "login") {
+        onNavigate?.("account");
+        return;
+      }
+      setDoctor(await tsApi.doctorRun());
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRunningKey(null);
+    }
+  };
 
   const runDiag = async (
     key: string,
@@ -92,9 +141,16 @@ export function ToolsPage({
   return (
     <PageContainer>
       <PageHeader
-        title="网络诊断与高级工具"
-        badge={<Badge variant="neutral">零侵入只读探测 + 高级中继</Badge>}
-        description="检测 NAT 打洞能力、各区域 DERP 中继延迟、节点点对点 Ping、身份反查 (Whois)、Tailnet Lock 密钥信任链与节点中继服务。"
+        title="网络体检医生与高级安全工具"
+        badge={<Badge variant="info">9 维度系统诊断 + Tailnet Lock 签名台</Badge>}
+        description="一键扫描 Windows 服务、Wintun 驱动、UDP 41641 防火墙、Clash/Mihomo Fake-IP TUN 代理冲突与全球 DERP 中继延迟。"
+      />
+
+      <NetworkDoctorCard
+        doctor={doctor}
+        runningKey={runningKey}
+        onRunDoctor={() => void runDoctor()}
+        onFixAction={(a) => void handleDoctorFix(a)}
       />
 
       <Card>
@@ -102,11 +158,11 @@ export function ToolsPage({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Gauge className="size-4 text-primary" />
-              <CardTitle>NAT 打洞与全球 DERP 中继测速</CardTitle>
+              <CardTitle>NAT 打洞与全球 DERP 中继城市测速</CardTitle>
             </div>
             <Button
-              type="button"
               size="sm"
+              variant="outline"
               loading={runningKey === "netcheck"}
               disabled={runningKey !== null}
               onClick={() =>
@@ -114,21 +170,21 @@ export function ToolsPage({
                   "netcheck",
                   "tailscale netcheck",
                   () => tsApi.netcheck(),
-                  (out) => setNetcheckRaw(out),
+                  (out: string) => setNetcheckRaw(out),
                 )
               }
             >
               <Activity />
-              运行 Netcheck 探测
+              运行 Netcheck 测速
             </Button>
           </div>
           <CardDescription>
-            测试本机 UDP 出栈、IPv4/IPv6 双栈公网映射以及到所有 Tailscale DERP 中继节点的往返延迟。
+            探测本机 UDP 出栈、IPv4/IPv6 双栈公网映射以及到全球 DERP 中继枢纽的往返延迟。
           </CardDescription>
         </CardHeader>
         {netcheckRaw ? (
           <CardContent>
-            <DerpLatencyCard raw={netcheckRaw} />
+            <DerpLatencyCard raw={netcheckRaw} derpNames={derpNames} />
           </CardContent>
         ) : null}
       </Card>
@@ -138,7 +194,7 @@ export function ToolsPage({
           <CardHeader>
             <CardTitle>节点连通探测 (Ping & Whois)</CardTitle>
             <CardDescription>
-              输入对端组网 IP (100.x) 或设备名，验证是否已成功建立 WireGuard 直连或查询归属人。
+              输入对端组网 IP (100.x) 或设备名，核验直连打洞或身份归属。
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
@@ -150,7 +206,6 @@ export function ToolsPage({
             />
             <div className="flex flex-wrap gap-2">
               <Button
-                type="button"
                 size="xs"
                 loading={runningKey === "ping"}
                 disabled={runningKey !== null || !probeTarget.trim()}
@@ -166,7 +221,6 @@ export function ToolsPage({
                 探测直连 Ping
               </Button>
               <Button
-                type="button"
                 size="xs"
                 variant="outline"
                 loading={runningKey === "whois"}
@@ -190,7 +244,7 @@ export function ToolsPage({
           <CardHeader>
             <CardTitle>组网 DNS 诊断与地址清单</CardTitle>
             <CardDescription>
-              通过内置 100.100.100.100 解析器测试域名分流，或查看本机全部组网 IPv4 / IPv6 地址。
+              通过内置 100.100.100.100 解析器测试域名分流，或查看本机全部双栈组网地址。
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
@@ -211,7 +265,6 @@ export function ToolsPage({
             />
             <div className="flex flex-wrap gap-2">
               <Button
-                type="button"
                 size="xs"
                 loading={runningKey === "dns"}
                 disabled={runningKey !== null || !dnsTarget.trim()}
@@ -226,7 +279,6 @@ export function ToolsPage({
                 解析域名
               </Button>
               <Button
-                type="button"
                 size="xs"
                 variant="outline"
                 loading={runningKey === "ips"}
@@ -250,25 +302,54 @@ export function ToolsPage({
         onClear={() => setConsoleBody("")}
       />
 
+      <TailnetLockCard
+        lockGuide={lockGuide}
+        runningKey={runningKey}
+        onRefresh={async () => {
+          setRunningKey("lock");
+          try {
+            const g = await tsApi.lockGuide();
+            setLockGuide(g);
+            setConsoleTitle("tailscale lock status");
+            setConsoleBody(g.rawStatus);
+            setConsoleErr(false);
+          } catch (e) {
+            toast.error(e instanceof Error ? e.message : String(e));
+          } finally {
+            setRunningKey(null);
+          }
+        }}
+        onLockOp={async (action, arg) => {
+          await runDiag(
+            `lock-${action}`,
+            `tailscale lock ${action}`,
+            () => tsApi.lockAction(action, arg),
+            () => {
+              void tsApi.lockGuide().then(setLockGuide).catch(() => {});
+            },
+          );
+        }}
+      />
+
       <Card>
         <CardHeader>
-          <CardTitle>高级角色与安全审计</CardTitle>
+          <CardTitle>高级转发角色与诊断快照</CardTitle>
           <CardDescription>
-            配置节点中继 (Peer Relay)、应用连接器 (App Connector)、Tailnet Lock 节点签名校验及故障诊断快照。
+            管理节点中继 (Peer Relay)、应用连接器 (App Connector) 与内核运行指标快照。
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3.5">
           <SettingRow
             label="将本机宣告为应用连接器 (App Connector)"
-            description="用于按域名代理 SaaS 应用流量（开启后仍需在云端策略 autoApprovers / appConnector 中指定域名集）。"
+            description="按域名代理 SaaS 应用流量（需同步在云端策略配置连接器域名集）。"
             checked={Boolean(status?.prefs.advertiseConnector)}
             disabled={busy || !status}
-            onChange={(v) => onPref("advertise-connector", v)}
+            onChange={(v: boolean) => onPref("advertise-connector", v)}
           />
 
           <div className="space-y-1.5">
             <Label htmlFor="relay-port" className="text-xs">
-              节点中继服务 UDP 端口 (Peer Relay Server Port，留空表示关闭)
+              节点中继服务 UDP 端口 (Peer Relay Server Port，留空关闭)
             </Label>
             <div className="flex flex-wrap gap-2">
               <Input
@@ -282,7 +363,6 @@ export function ToolsPage({
                 }}
               />
               <Button
-                type="button"
                 size="sm"
                 variant={relayDirty ? "default" : "outline"}
                 disabled={busy || !relayDirty}
@@ -298,115 +378,56 @@ export function ToolsPage({
 
           <div className="flex flex-wrap gap-2 border-t border-border/70 pt-3">
             <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              loading={runningKey === "lock"}
-              disabled={runningKey !== null}
-              onClick={async () => {
-                setRunningKey("lock");
-                try {
-                  const g = await tsApi.lockGuide();
-                  setLockGuide(g);
-                  setConsoleTitle("tailscale lock status");
-                  setConsoleBody(g.rawStatus);
-                  setConsoleErr(false);
-                } catch (e) {
-                  toast.error(e instanceof Error ? e.message : String(e));
-                } finally {
-                  setRunningKey(null);
-                }
-              }}
-            >
-              <Lock />
-              检查网络密钥锁 (Tailnet Lock)
-            </Button>
-
-            <Button
-              type="button"
               size="xs"
               variant="outline"
               loading={runningKey === "appc"}
               disabled={runningKey !== null}
               onClick={() =>
-                void runDiag(
-                  "appc",
-                  "应用连接器已下发路由",
-                  () => tsApi.appcRoutes(),
-                )
+                void runDiag("appc", "应用连接器已下发路由", () => tsApi.appcRoutes())
               }
             >
               查看应用连接器路由
             </Button>
-
             <Button
-              type="button"
               size="xs"
               variant="outline"
               loading={runningKey === "metrics"}
               disabled={runningKey !== null}
               onClick={() =>
-                void runDiag(
-                  "metrics",
-                  "tailscale metrics",
-                  () => tsApi.metricsPrint(),
-                )
+                void runDiag("metrics", "tailscale metrics", () => tsApi.metricsPrint())
               }
             >
               导出内核运行指标
             </Button>
-
             <Button
-              type="button"
               size="xs"
               variant="outline"
               loading={runningKey === "bugreport"}
               disabled={runningKey !== null}
               onClick={() =>
-                void runDiag(
-                  "bugreport",
-                  "tailscale bugreport 诊断标识",
-                  () => tsApi.bugreport(),
+                void runDiag("bugreport", "tailscale bugreport 诊断标识", () =>
+                  tsApi.bugreport(),
                 )
               }
             >
               <Bug />
               生成 Bugreport 诊断码
             </Button>
-
             <Button
-              type="button"
               size="xs"
               variant="outline"
               onClick={async () => {
                 try {
-                  const url = await tsApi.webclientUrl();
-                  await safeOpenUrl(url);
+                  await safeOpenUrl(await tsApi.webclientUrl());
                 } catch (e) {
                   toast.error(e instanceof Error ? e.message : String(e));
                 }
               }}
             >
               <ExternalLink />
-              打开 5252 网页管理端
+              打开 5252 网页端
             </Button>
           </div>
-
-          {lockGuide ? (
-            <div className="rounded-md border border-border bg-muted/30 p-3 text-xs">
-              <div className="mb-1.5 flex items-center gap-2 font-medium text-foreground">
-                <span>网络密钥锁状态判断：</span>
-                <Badge variant={lockGuide.enabledGuess ? "success" : "neutral"}>
-                  {lockGuide.enabledGuess ? "已开启密钥签名锁定" : "未开启"}
-                </Badge>
-              </div>
-              <ul className="list-disc space-y-1 pl-4 text-muted-foreground">
-                {lockGuide.tips.map((t) => (
-                  <li key={t}>{t}</li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
         </CardContent>
       </Card>
     </PageContainer>

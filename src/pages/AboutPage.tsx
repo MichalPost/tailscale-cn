@@ -18,6 +18,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { InlineCode } from "@/components/ui/code";
 import {
   probeUpdate,
   safeOpenUrl,
@@ -26,7 +27,7 @@ import {
 import { copyText, redactDiagnosticText } from "@/lib/errorReport";
 import type { KernelInfo, StatusView } from "@/lib/tailscale";
 
-const CLIENT_VERSION = "0.1.0";
+const CLIENT_VERSION = "0.2.0";
 
 export function AboutPage({
   status,
@@ -75,11 +76,10 @@ export function AboutPage({
       <PageHeader
         title="关于 TailCN"
         badge={<Badge variant="info">v{CLIENT_VERSION}</Badge>}
-        description="面向中文桌面用户重构的轻量级一体化 Tailscale 客户端，内置开源组网内核、LocalAPI 高速通道与全功能云端控制面工作台。"
+        description="面向中文桌面深度打造的新一代零信任组网工作站：内置开源内核、SVG 网状拓扑雷达、一键盘符挂载、9 项网络体检医生与无损注释 HuJSON 策略工作台。"
         actions={
           <>
             <Button
-              type="button"
               size="sm"
               variant="outline"
               onClick={() => void handleCopyEnv()}
@@ -88,7 +88,6 @@ export function AboutPage({
               复制版本环境摘要
             </Button>
             <Button
-              type="button"
               size="sm"
               loading={checking}
               onClick={() => void handleCheck()}
@@ -106,7 +105,6 @@ export function AboutPage({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <CardTitle>发现新版本 v{updateInfo.version}</CardTitle>
               <Button
-                type="button"
                 size="sm"
                 loading={installing}
                 onClick={async () => {
@@ -136,10 +134,10 @@ export function AboutPage({
         <CardHeader>
           <div className="flex items-center gap-2">
             <Layers className="size-4 text-primary" />
-            <CardTitle>技术架构与运行组件</CardTitle>
+            <CardTitle>现代化技术栈与核心引擎</CardTitle>
           </div>
           <CardDescription>
-            开箱即用的一体化 Windows 服务架构：前端交互与系统级虚拟网卡完全解耦，关闭界面不影响组网在线。
+            前端渲染层与系统级虚拟网卡完全解耦，采用感知均匀 OKLCH 色彩空间与高性能虚拟化列表。
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -147,29 +145,25 @@ export function AboutPage({
             <div className="flex items-center justify-between gap-2">
               <span className="text-muted-foreground">桌面壳层与前端引擎</span>
               <span className="font-mono font-medium text-foreground">
-                Tauri v2 · Rust · React 19
+                Tauri 2.10 · Rust 2024 · React 19.3
               </span>
             </div>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-muted-foreground">内嵌组网内核版本</span>
+              <span className="text-muted-foreground">构建与设计系统</span>
+              <span className="font-mono font-medium text-foreground">
+                Vite 8.4 · Tailwind CSS 4.3 · Radix UI
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted-foreground">增强组件矩阵</span>
+              <span className="font-mono font-medium text-foreground">
+                cmdk · TanStack Virtual · jsonc-parser · Zod 4
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted-foreground">内嵌组网内核与驱动</span>
               <span className="font-mono font-medium text-foreground tabular-nums">
-                {status?.version || kernel?.versionFile || "v1.106.7"}
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-muted-foreground">虚拟网卡驱动层</span>
-              <span className="font-mono font-medium text-foreground">
-                Wintun 0.14.1 (WHQL 签名)
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-muted-foreground">当前本机通信通道</span>
-              <span className="font-mono font-medium text-foreground">
-                {status?.source === "localapi"
-                  ? "Named Pipe LocalAPI 直连"
-                  : status?.source === "cli"
-                    ? "CLI 异步子进程桥接"
-                    : "待连接"}
+                {(status?.version || kernel?.versionFile || "v1.106.7").split("\n")[0]} · Wintun 0.14.1
               </span>
             </div>
           </div>
@@ -188,15 +182,16 @@ export function AboutPage({
         </CardHeader>
         <CardContent className="space-y-3 text-xs leading-relaxed text-muted-foreground">
           <p>
-            本安装包随附的组网内核守护进程（<code className="font-mono text-foreground">tailscaled.exe</code>）与命令行工具（<code className="font-mono text-foreground">tailscale.exe</code>）基于上游{" "}
+            本安装包随附的组网内核守护进程（<InlineCode>tailscaled.exe</InlineCode>）与命令行工具（
+            <InlineCode>tailscale.exe</InlineCode>）基于上游{" "}
             <span className="font-medium text-foreground">tailscale/tailscale</span>{" "}
-            开源仓库（<span className="font-mono text-foreground">BSD-3-Clause</span> 许可证）编译构建，完整许可证原文已随安装包分发于{" "}
-            <code className="font-mono text-foreground">resources/kernel/LICENSE-TAILSCALE.txt</code>。虚拟网卡驱动{" "}
-            <code className="font-mono text-foreground">wintun.dll</code> 由 WireGuard 项目官方预编译签名发布。
+            开源仓库（<InlineCode>BSD-3-Clause</InlineCode>{" "}
+            许可证）编译构建，完整许可证原文已随安装包分发于{" "}
+            <InlineCode>resources/kernel/LICENSE-TAILSCALE.txt</InlineCode>。虚拟网卡驱动{" "}
+            <InlineCode>wintun.dll</InlineCode> 由 WireGuard 项目官方预编译签名发布。
           </p>
           <div className="flex flex-wrap gap-2">
             <Button
-              type="button"
               size="xs"
               variant="outline"
               onClick={() =>
@@ -209,7 +204,6 @@ export function AboutPage({
               上游 Tailscale 开源仓库 (BSD-3-Clause)
             </Button>
             <Button
-              type="button"
               size="xs"
               variant="outline"
               onClick={() =>

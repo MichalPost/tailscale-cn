@@ -2,7 +2,7 @@
 # Prepare open-source Tailscale Windows kernel into src-tauri/resources/kernel/
 #
 # Resolution order (only rebuild when the pinned official version changes):
-#   1. Local files already match TAILSCALE_VERSION
+#   1. Local files already match TAILSCALE_VERSION (and are valid >64KB PE binaries)
 #   2. Download versioned zip from GitHub Release tag oss-kernel-v$VER
 #   3. Build from source (requires Go 1.27+) — CI then publishes the zip for next runs
 #
@@ -103,8 +103,12 @@ EOF
 }
 
 kernel_ready() {
-  [[ -s "$OUT/tailscale.exe" && -s "$OUT/tailscaled.exe" && -s "$OUT/wintun.dll" && -f "$OUT/VERSION.txt" ]] \
-    && [[ "$(tr -d '[:space:]' <"$OUT/VERSION.txt")" == "$VER" ]]
+  [[ -s "$OUT/tailscale.exe" && -s "$OUT/tailscaled.exe" && -s "$OUT/wintun.dll" && -f "$OUT/VERSION.txt" ]] || return 1
+  [[ "$(tr -d '[:space:]' <"$OUT/VERSION.txt")" == "$VER" ]] || return 1
+  for pe in tailscale.exe tailscaled.exe wintun.dll; do
+    [[ "$(wc -c <"$OUT/$pe" | tr -d '[:space:]')" -gt 65536 ]] || return 1
+  done
+  return 0
 }
 
 mkdir -p "$OUT"

@@ -45,6 +45,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::ts_probe,
             commands::ts_status,
+            commands::ts_derp_map,
             commands::ts_set_running,
             commands::ts_set_pref,
             commands::ts_set_string_pref,
@@ -60,6 +61,7 @@ pub fn run() {
             commands::ts_exit_node_list,
             commands::ts_file_targets,
             commands::ts_waiting_files,
+            commands::ts_stat_paths,
             commands::ts_default_download_dir,
             commands::ts_file_send,
             commands::ts_file_receive,
@@ -68,6 +70,8 @@ pub fn run() {
             commands::ts_serve_publish,
             commands::ts_serve_remove,
             commands::ts_serve_reset,
+            commands::ts_scan_local_ports,
+            commands::ts_probe_endpoint,
             commands::ts_kernel_info,
             commands::ts_ensure_kernel,
             commands::ts_wake_kernel,
@@ -79,17 +83,26 @@ pub fn run() {
             commands::ts_drive_share,
             commands::ts_drive_unshare,
             commands::ts_drive_rename,
+            commands::ts_webclient_status,
+            commands::ts_ensure_webclient,
+            commands::ts_drive_mounts,
+            commands::ts_drive_mount_letter,
+            commands::ts_drive_unmount_letter,
             commands::ts_lock_status,
             commands::ts_lock_guide,
+            commands::ts_lock_action,
             commands::ts_ip_addrs,
             commands::ts_whois,
             commands::ts_webclient_url,
             commands::ts_ip_forward_hint,
+            commands::ts_enable_ip_forward,
             commands::ts_dns_query,
             commands::ts_client_update_check,
             commands::ts_bugreport,
             commands::ts_metrics_print,
             commands::ts_appc_routes,
+            commands::ts_quick_connect,
+            commands::ts_doctor_run,
             commands::ts_set_shortcut_enabled,
             commands::ts_is_shortcut_enabled,
             commands::api_clear_cache,
@@ -131,15 +144,9 @@ pub fn run() {
             let _ = app.global_shortcut().register(shortcut);
 
             let initial_menu = tray::build_tray_menu_from_status(app.handle(), None)?;
-            let icon = app
-                .default_window_icon()
-                .cloned()
-                .expect("missing default window icon");
-
-            let _tray = TrayIconBuilder::with_id("main-tray")
-                .icon(icon)
+            let mut tray_builder = TrayIconBuilder::with_id("main-tray")
                 .menu(&initial_menu)
-                .tooltip("TailCN · Tailscale 中文客户端")
+                .tooltip("TailCN · Tailscale 中文控制台")
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| {
                     tray::handle_menu_event(app, event.id().as_ref());
@@ -153,8 +160,12 @@ pub fn run() {
                     {
                         tray::show_main(tray.app_handle());
                     }
-                })
-                .build(app)?;
+                });
+
+            if let Some(icon) = app.default_window_icon().cloned() {
+                tray_builder = tray_builder.icon(icon);
+            }
+            let _tray = tray_builder.build(app)?;
 
             let autostart_hidden = std::env::args().any(|a| a == "--autostart");
             if !autostart_hidden {
@@ -182,5 +193,7 @@ pub fn run() {
             }
         })
         .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .unwrap_or_else(|e| {
+            eprintln!("TailCN runtime exited with error: {e}");
+        });
 }

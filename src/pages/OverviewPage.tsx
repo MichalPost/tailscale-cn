@@ -1,21 +1,29 @@
 import {
   Check,
+  CloudCog,
   Copy,
   ExternalLink,
+  HardDrive,
   LogIn,
+  Network,
   Play,
   Power,
-  Radar,
   Send,
+  ShieldCheck,
+  Stethoscope,
 } from "lucide-react";
-import { useState } from "react";
-import { toast } from "sonner";
 import {
   ConclusionStrip,
   type DeviceDrillFilter,
 } from "@/components/ConclusionStrip";
+import {
+  MetricTile,
+  SurfaceAction,
+} from "@/components/console/ActionPrimitives";
+import { HealthAlertBanner } from "@/components/console/HealthAlertBanner";
 import { InlineConfirmButton } from "@/components/console/InlineConfirmButton";
 import { PageContainer, PageHeader } from "@/components/console/PageHeader";
+import { ThroughputSparkline } from "@/components/console/ThroughputSparkline";
 import { needsKernelHelp } from "@/components/KernelBanner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,14 +34,17 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { copyText } from "@/lib/errorReport";
 import type { PageId } from "@/lib/pages";
-import type { KernelInfo, StatusView } from "@/lib/tailscale";
+import { type KernelInfo, type StatusView } from "@/lib/tailscale";
+import type { TelemetrySnapshot } from "@/lib/telemetry";
+import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { cn } from "@/lib/utils";
 
 export function OverviewPage({
   status,
   kernel,
+  telemetry,
+  derpNames = {},
   refreshing,
   pendingAction,
   onRefresh,
@@ -47,6 +58,8 @@ export function OverviewPage({
 }: {
   status: StatusView | null;
   kernel: KernelInfo | null;
+  telemetry: TelemetrySnapshot;
+  derpNames?: Record<string, string>;
   refreshing: boolean;
   pendingAction: string | null;
   onRefresh: () => void | Promise<unknown>;
@@ -58,7 +71,7 @@ export function OverviewPage({
   onDrillDevices: (filter: DeviceDrillFilter) => void;
   onNavigate: (page: PageId) => void;
 }) {
-  const [copiedIp, setCopiedIp] = useState(false);
+  const { copiedKey, copyWithFeedback } = useCopyFeedback<"auth">();
   const sum = status?.pathSummary;
   const backend = status?.backendState;
   const kernelDown = needsKernelHelp(status, kernel) && !status;
@@ -70,12 +83,39 @@ export function OverviewPage({
       !!status?.authUrl);
 
   const primaryIp = status?.selfIps?.[0] || "";
+  const relayCode = (status?.selfRelay || "").toLowerCase();
+  const relayCity = relayCode ? derpNames[relayCode] : "";
+  const pqPeersCount = (status?.peers || []).filter(
+    (p) => p.online && p.isPostQuantum,
+  ).length;
 
   return (
-    <PageContainer>
+    <PageContainer wide>
       <PageHeader
-        title="总览"
-        description="实时掌握本机组网连接状态、直连 / DERP 中继健康分布与当前出口节点"
+        title="总览仪表盘"
+        badge={
+          <div className="flex flex-wrap items-center gap-1.5">
+            {status?.source ? (
+              <Badge variant={status.source === "localapi" ? "success" : "neutral"}>
+                {status.source === "localapi"
+                  ? "Named Pipe 高速直连"
+                  : "CLI 异步桥接"}
+              </Badge>
+            ) : null}
+            {pqPeersCount > 0 ? (
+              <Badge variant="info">
+                <ShieldCheck />
+                后量子加密 {pqPeersCount} 节点
+              </Badge>
+            ) : null}
+          </div>
+        }
+        description="实时掌握本机组网连接状态、WireGuard 上下行吞吐曲线、直连 / DERP 路径健康分布与内核告警。"
+      />
+
+      <HealthAlertBanner
+        warnings={status?.health}
+        onNavigate={onNavigate}
       />
 
       <ConclusionStrip
@@ -100,23 +140,21 @@ export function OverviewPage({
             <div className="flex flex-wrap items-center gap-2">
               {status?.authUrl ? (
                 <Button
-                  type="button"
                   size="sm"
                   variant="outline"
                   onClick={() =>
-                    void copyText(status.authUrl).then((ok) =>
-                      ok
-                        ? toast.success("已复制浏览器登录验证链接")
-                        : toast.error("复制失败"),
+                    void copyWithFeedback(
+                      status.authUrl,
+                      "auth",
+                      "已复制浏览器登录验证链接",
                     )
                   }
                 >
-                  <Copy />
+                  {copiedKey === "auth" ? <Check /> : <Copy />}
                   复制验证链接
                 </Button>
               ) : null}
               <Button
-                type="button"
                 size="sm"
                 loading={pendingAction === "auth-login"}
                 onClick={onLogin}
@@ -140,7 +178,6 @@ export function OverviewPage({
             </div>
             <div className="flex flex-wrap gap-2">
               <Button
-                type="button"
                 size="sm"
                 loading={pendingAction === "toggle-running"}
                 onClick={() => void onToggle(true)}
@@ -149,7 +186,6 @@ export function OverviewPage({
                 立即连接
               </Button>
               <Button
-                type="button"
                 size="sm"
                 variant="outline"
                 loading={pendingAction === "auth-login"}
@@ -164,66 +200,68 @@ export function OverviewPage({
       ) : null}
 
       <div className="grid gap-3 @sm/page:grid-cols-2 @3xl/page:grid-cols-4">
-        <Card size="sm">
-          <CardContent className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>本机组网 IP</span>
-              {primaryIp ? (
-                <button
-                  type="button"
-                  onClick={() =>
-                    void copyText(primaryIp).then((ok) => {
-                      if (ok) {
-                        setCopiedIp(true);
-                        toast.success(`已复制 ${primaryIp}`);
-                        window.setTimeout(() => setCopiedIp(false), 1500);
-                      }
-                    })
-                  }
-                  className="inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-[11px] text-primary hover:bg-accent"
-                >
-                  {copiedIp ? <Check className="size-3" /> : <Copy className="size-3" />}
-                  {copiedIp ? "已复制" : "复制"}
-                </button>
-              ) : null}
-            </div>
-            <div className="font-mono text-xs font-semibold text-foreground tabular-nums whitespace-pre-wrap break-all">
-              {(status?.selfIps || []).join("\n") || "—"}
-            </div>
-          </CardContent>
-        </Card>
-
-        <KpiCard
-          label="首选 DERP 区"
-          value={status?.selfRelay ? status.selfRelay.toUpperCase() : "—"}
-          mono
+        <MetricTile
+          label="本机组网 IP"
+          value={(status?.selfIps || []).join("\n") || "—"}
+          copyValue={primaryIp || undefined}
+          accentTone={primaryIp ? "primary" : "default"}
         />
-        <KpiCard
-          label="MagicDNS 域名后缀"
-          value={status?.magicDnsSuffix ? `*.${status.magicDnsSuffix}` : "未开启"}
-          mono
-        />
-        <KpiCard
-          label="内核版本"
+        <MetricTile
+          label="首选 DERP 中继枢纽"
           value={
-            (status?.version || kernel?.versionFile || "—").split("\n")[0] || "—"
+            relayCode
+              ? `${relayCode.toUpperCase()}${relayCity ? ` · ${relayCity}` : ""}`
+              : "—"
           }
-          mono
+          subvalue="NAT 打洞信令与灾备中转"
+        />
+        <MetricTile
+          label="组网 DNS (MagicDNS)"
+          value={status?.magicDnsSuffix ? `*.${status.magicDnsSuffix}` : "未开启"}
+          copyValue={status?.selfDns || undefined}
+          subvalue={status?.currentTailnet?.name || "自动域名解析"}
+        />
+        <MetricTile
+          label="运行内核与加密"
+          value={(status?.version || kernel?.versionFile || "v1.106.7").split("\n")[0]}
+          subvalue={
+            pqPeersCount > 0
+              ? `ML-KEM-768 抗量子活跃 (${pqPeersCount})`
+              : "WireGuard ChaCha20-Poly1305"
+          }
         />
       </div>
+
+      <ThroughputSparkline
+        samples={telemetry.samples}
+        rxBps={telemetry.rxBps}
+        txBps={telemetry.txBps}
+        totalRxBytes={telemetry.totalRxBytes}
+        totalTxBytes={telemetry.totalTxBytes}
+      />
 
       <Card>
         <CardHeader className="pb-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <CardTitle>路径健康分布</CardTitle>
+              <CardTitle>全网连接路径健康分布</CardTitle>
               <CardDescription>
-                点击下方任一分类可直达「设备」页筛选排查
+                点击下方路径胶囊下钻至「网络设备」，或打开「组网拓扑雷达」查看空间拓扑图
               </CardDescription>
             </div>
-            <Badge variant="neutral" className="tabular-nums">
-              对端共 {status?.peers.length ?? 0} 台
-            </Badge>
+            <div className="flex items-center gap-2">
+              <Badge variant="neutral" className="tabular-nums">
+                对端共 {status?.peers.length ?? 0} 台
+              </Badge>
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => onNavigate("topology")}
+              >
+                <Network />
+                打开拓扑雷达
+              </Button>
+            </div>
           </div>
         </CardHeader>
         <CardContent className="space-y-3">
@@ -243,6 +281,7 @@ export function OverviewPage({
               dotClass="bg-success"
               label="直连"
               count={sum?.direct ?? 0}
+              hint="点击查看已建立 WireGuard UDP 点对点直连的节点"
               onClick={() => onDrillDevices("direct")}
             />
             <DrillChip
@@ -250,43 +289,41 @@ export function OverviewPage({
               label="DERP 中继"
               count={sum?.derp ?? 0}
               highlight={(sum?.derp ?? 0) > 0}
+              hint="点击筛选当前走公共 DERP 中继的节点"
               onClick={() => onDrillDevices("derp")}
             />
             <DrillChip
               dotClass="bg-info"
-              label="节点中继 (Peer Relay)"
+              label="节点中继"
               count={sum?.peerRelay ?? 0}
+              hint="点击筛选经由组网内 Peer Relay 转发的节点"
               onClick={() => onDrillDevices("peer-relay")}
             />
             <DrillChip
               dotClass="bg-muted-foreground/50"
-              label="在线空闲"
+              label="空闲"
               count={sum?.idle ?? 0}
+              hint="在线但当前无活跃流量（发起访问时自动按需建链）"
               onClick={() => onDrillDevices("online")}
             />
             <DrillChip
               dotClass="bg-border"
               label="离线"
               count={sum?.offline ?? 0}
+              hint="点击查看当前离线的历史注册设备"
               onClick={() => onDrillDevices("offline")}
             />
           </div>
-
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            直连走 UDP 点对点加密隧道，延迟最低；若长期停留在 DERP 中继，请检查本机与对端 UDP
-            41641 防火墙或前往「诊断与中继」运行网络体检。
-          </p>
         </CardContent>
       </Card>
 
       <Card size="sm">
         <CardHeader className="pb-1">
-          <CardTitle>快捷操作</CardTitle>
+          <CardTitle>高频工作流直达</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-wrap items-center gap-2">
           {kernelDown ? (
             <Button
-              type="button"
               size="sm"
               loading={pendingAction === "kernel-start"}
               onClick={onEnsureKernel}
@@ -295,32 +332,29 @@ export function OverviewPage({
               启动组网服务
             </Button>
           ) : null}
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => onNavigate("files")}
-          >
+          <Button size="sm" variant="outline" onClick={() => onNavigate("topology")}>
+            <Network />
+            拓扑雷达
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => onNavigate("files")}>
             <Send />
-            发送文件
+            拖拽快传
           </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => onNavigate("tools")}
-          >
-            <Radar />
-            网络体检
+          <Button size="sm" variant="outline" onClick={() => onNavigate("drive")}>
+            <HardDrive />
+            网盘挂载
           </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={onOpenAdmin}
-          >
+          <Button size="sm" variant="outline" onClick={() => onNavigate("tools")}>
+            <Stethoscope />
+            网络体检医生
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => onNavigate("cloud")}>
+            <CloudCog />
+            云端 ACL 工作台
+          </Button>
+          <Button size="sm" variant="outline" onClick={onOpenAdmin}>
             <ExternalLink />
-            官方网页控制台
+            官方管理后台
           </Button>
           {status && !status.prefs.loggedOut && status.account.loginName ? (
             <InlineConfirmButton
@@ -333,7 +367,6 @@ export function OverviewPage({
             />
           ) : (
             <Button
-              type="button"
               size="sm"
               variant="secondary"
               loading={pendingAction === "auth-login"}
@@ -349,32 +382,6 @@ export function OverviewPage({
   );
 }
 
-function KpiCard({
-  label,
-  value,
-  mono,
-}: {
-  label: string;
-  value: string;
-  mono?: boolean;
-}) {
-  return (
-    <Card size="sm">
-      <CardContent className="space-y-1.5">
-        <div className="text-xs text-muted-foreground">{label}</div>
-        <div
-          className={cn(
-            "text-xs font-semibold text-foreground break-all",
-            mono && "font-mono tabular-nums",
-          )}
-        >
-          {value}
-        </div>
-      </CardContent>
-    </Card>
-  );
-}
-
 function SegmentBar({
   n,
   total,
@@ -387,7 +394,9 @@ function SegmentBar({
   if (!n) return null;
   const denom = Math.max(total || 0, n, 1);
   const w = Math.min(100, (n / denom) * 100);
-  return <div className={cn("transition-all", className)} style={{ width: `${w}%` }} />;
+  return (
+    <div className={cn("transition-all", className)} style={{ width: `${w}%` }} />
+  );
 }
 
 function DrillChip({
@@ -395,20 +404,22 @@ function DrillChip({
   label,
   count,
   highlight,
+  hint,
   onClick,
 }: {
   dotClass: string;
   label: string;
   count: number;
   highlight?: boolean;
+  hint?: string;
   onClick: () => void;
 }) {
   return (
-    <button
-      type="button"
+    <SurfaceAction
+      hint={hint}
       onClick={onClick}
       className={cn(
-        "inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors",
+        "inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs leading-snug transition-colors",
         highlight
           ? "border-warning/40 bg-warning-subtle font-medium text-warning hover:opacity-90"
           : "border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -417,6 +428,6 @@ function DrillChip({
       <span className={cn("size-2 rounded-full", dotClass)} aria-hidden />
       <span>{label}</span>
       <span className="font-semibold text-foreground tabular-nums">{count}</span>
-    </button>
+    </SurfaceAction>
   );
 }

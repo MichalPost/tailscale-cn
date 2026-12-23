@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: release-windows-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   # Keep in sync with scripts/prepare-windows-kernel.sh defaults
@@ -90,7 +90,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ~/.bun/install/cache
-          key: ${{ runner.os }}-bun-${{ env.BUN_VERSION }}-${{ hashFiles('bun.lock') }}
+          key: ${{ runner.os }}-bun-${{ env.BUN_VERSION }}-${{ hashFiles('bun.lock', 'package.json') }}
           restore-keys: |
             ${{ runner.os }}-bun-${{ env.BUN_VERSION }}-
             ${{ runner.os }}-bun-
@@ -104,7 +104,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
-          key: win-msvc-x64
+          key: win-msvc-x64-v2
           cache-targets: true
 
       - name: 缓存开源组网内核产物
@@ -222,9 +222,10 @@ jobs:
               fs.writeFileSync(conf, JSON.stringify(j, null, 2) + '\n');
             }
             const cargo = 'src-tauri/Cargo.toml';
+            const raw = fs.readFileSync(cargo, 'utf8');
             fs.writeFileSync(
               cargo,
-              fs.readFileSync(cargo, 'utf8').replace(/^version = \"[^\"]*\"/m, 'version = \"' + v + '\"')
+              raw.replace(/(\[package\][\s\S]*?^version\s*=\s*\")[^\"]*(\")/m, '$1' + v + '$2')
             );
           "
 
@@ -244,7 +245,7 @@ jobs:
           test "$(tr -d '[:space:]' < src-tauri/resources/kernel/VERSION.txt)" = "${{ env.TAILSCALE_VERSION }}"
 
       - name: 安装前端依赖
-        run: bun install --frozen-lockfile
+        run: bun install
 
       - name: 构建 Tauri 并上传到 Release
         uses: tauri-apps/tauri-action@v0

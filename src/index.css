@@ -5,9 +5,9 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --font-sans: "Geist Variable", "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Geist Variable", "PingFang SC", "Microsoft YaHei UI", "HarmonyOS Sans SC", "Noto Sans SC", ui-sans-serif, system-ui, sans-serif;
   --font-heading: var(--font-sans);
-  --font-mono: "Geist Mono", "Cascadia Mono", "JetBrains Mono", "Consolas", ui-monospace, SFMono-Regular, monospace;
+  --font-mono: "Geist Mono", "Cascadia Mono", "JetBrains Mono", "Consolas", "Microsoft YaHei UI", ui-monospace, SFMono-Regular, monospace;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-sidebar: var(--sidebar);
@@ -33,6 +33,7 @@
   --color-warning: var(--warning);
   --color-warning-foreground: var(--warning-foreground);
   --color-warning-subtle: var(--warning-subtle);
+  --color-warning-subtle-foreground: var(--warning-subtle-foreground);
   --color-info: var(--info);
   --color-info-foreground: var(--info-foreground);
   --color-info-subtle: var(--info-subtle);
@@ -43,110 +44,294 @@
   --radius-md: calc(var(--radius) * 0.85);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) * 1.25);
-  --animate-fade-in: fade-in 160ms ease-out both;
-  --animate-slide-up: slide-up 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-fade-in: fade-in 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-slide-up: slide-up 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 @keyframes slide-up {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
+@keyframes radar-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(1); }
+  50% { opacity: 0.72; transform: scale(1.06); }
+}
+
+/* 圆角与密度全局令牌 */
 :root {
-  /* Linear 级石板青绿桌面控制台令牌（无霓虹渐变、无毛玻璃、全组合满足 WCAG AA ≥ 4.5:1） */
-  --radius: 0.475rem;
-  --background: oklch(0.976 0.004 215);
-  --foreground: oklch(0.205 0.018 235);
-  --sidebar: oklch(0.958 0.006 215);
-  --sidebar-foreground: oklch(0.23 0.018 235);
+  --radius: 0.52rem;
+  --page-gap: 1rem;
+  --card-pad: 1rem;
+}
+:root[data-radius="sharp"] { --radius: 0.3rem; }
+:root[data-radius="default"] { --radius: 0.52rem; }
+:root[data-radius="round"] { --radius: 0.82rem; }
+
+:root[data-density="compact"] {
+  --page-gap: 0.75rem;
+  --card-pad: 0.78rem;
+  font-size: 15px;
+}
+:root[data-density="default"] {
+  --page-gap: 1rem;
+  --card-pad: 1rem;
+  font-size: 16px;
+}
+:root[data-density="comfortable"] {
+  --page-gap: 1.25rem;
+  --card-pad: 1.2rem;
+  font-size: 16.5px;
+}
+
+/* 1. 极昼青碧 (Slate Teal) */
+:root,
+:root[data-color-theme="teal"] {
+  --background: oklch(0.978 0.004 215);
+  --foreground: oklch(0.2 0.018 235);
+  --sidebar: oklch(0.958 0.007 215);
+  --sidebar-foreground: oklch(0.225 0.018 235);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.205 0.018 235);
+  --card-foreground: oklch(0.2 0.018 235);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.205 0.018 235);
-  --primary: oklch(0.455 0.102 196);
+  --popover-foreground: oklch(0.2 0.018 235);
+  --primary: oklch(0.46 0.112 196);
   --primary-foreground: oklch(0.99 0.005 196);
-  --secondary: oklch(0.938 0.012 210);
+  --secondary: oklch(0.938 0.013 210);
   --secondary-foreground: oklch(0.25 0.024 225);
   --muted: oklch(0.946 0.008 215);
-  --muted-foreground: oklch(0.44 0.018 230);
-  --accent: oklch(0.928 0.024 196);
-  --accent-foreground: oklch(0.26 0.048 196);
+  --muted-foreground: oklch(0.435 0.018 230);
+  --accent: oklch(0.928 0.026 196);
+  --accent-foreground: oklch(0.255 0.052 196);
+  --border: oklch(0.865 0.012 215);
+  --input: oklch(0.85 0.014 215);
+  --ring: oklch(0.495 0.105 196);
 
   --destructive: oklch(0.51 0.195 25);
   --destructive-foreground: oklch(0.99 0.005 25);
-  --destructive-subtle: oklch(0.955 0.022 25);
-
-  --success: oklch(0.44 0.125 160);
+  --destructive-subtle: oklch(0.956 0.022 25);
+  --success: oklch(0.44 0.128 160);
   --success-foreground: oklch(0.99 0.005 160);
-  --success-subtle: oklch(0.952 0.025 160);
-
-  --warning: oklch(0.45 0.12 72);
+  --success-subtle: oklch(0.952 0.026 160);
+  --warning: oklch(0.45 0.122 72);
   --warning-foreground: oklch(0.99 0.005 72);
   --warning-subtle: oklch(0.958 0.032 82);
-
-  --info: oklch(0.45 0.115 235);
-  --info-foreground: oklch(0.99 0.005 235);
-  --info-subtle: oklch(0.952 0.022 235);
-
-  --border: oklch(0.858 0.012 215);
-  --input: oklch(0.845 0.014 215);
-  --ring: oklch(0.49 0.098 196);
+  --warning-subtle-foreground: oklch(0.32 0.075 68);
+  --info: oklch(0.45 0.118 238);
+  --info-foreground: oklch(0.99 0.005 238);
+  --info-subtle: oklch(0.952 0.022 238);
   color-scheme: light;
 }
 
-.dark {
-  --background: oklch(0.155 0.014 230);
-  --foreground: oklch(0.945 0.008 210);
-  --sidebar: oklch(0.136 0.013 230);
+.dark,
+.dark[data-color-theme="teal"] {
+  --background: oklch(0.152 0.014 230);
+  --foreground: oklch(0.948 0.008 210);
+  --sidebar: oklch(0.132 0.013 230);
   --sidebar-foreground: oklch(0.92 0.008 210);
-  --card: oklch(0.194 0.016 230);
-  --card-foreground: oklch(0.945 0.008 210);
+  --card: oklch(0.192 0.016 230);
+  --card-foreground: oklch(0.948 0.008 210);
   --popover: oklch(0.205 0.017 230);
-  --popover-foreground: oklch(0.945 0.008 210);
-  --primary: oklch(0.735 0.105 195);
-  --primary-foreground: oklch(0.155 0.018 230);
-  --secondary: oklch(0.255 0.02 230);
+  --popover-foreground: oklch(0.948 0.008 210);
+  --primary: oklch(0.74 0.115 194);
+  --primary-foreground: oklch(0.15 0.02 225);
+  --secondary: oklch(0.252 0.02 230);
   --secondary-foreground: oklch(0.925 0.01 205);
-  --muted: oklch(0.242 0.017 230);
+  --muted: oklch(0.238 0.016 230);
   --muted-foreground: oklch(0.715 0.016 215);
-  --accent: oklch(0.268 0.034 196);
-  --accent-foreground: oklch(0.93 0.018 195);
+  --accent: oklch(0.268 0.038 196);
+  --accent-foreground: oklch(0.935 0.02 194);
+  --border: oklch(0.292 0.018 230);
+  --input: oklch(0.312 0.02 230);
+  --ring: oklch(0.69 0.105 194);
 
   --destructive: oklch(0.74 0.165 24);
   --destructive-foreground: oklch(0.15 0.02 24);
-  --destructive-subtle: oklch(0.245 0.045 24);
-
+  --destructive-subtle: oklch(0.242 0.045 24);
   --success: oklch(0.77 0.135 160);
   --success-foreground: oklch(0.15 0.02 160);
-  --success-subtle: oklch(0.24 0.038 160);
-
+  --success-subtle: oklch(0.238 0.038 160);
   --warning: oklch(0.8 0.135 78);
   --warning-foreground: oklch(0.16 0.02 78);
-  --warning-subtle: oklch(0.248 0.042 78);
-
-  --info: oklch(0.77 0.12 232);
-  --info-foreground: oklch(0.15 0.02 232);
-  --info-subtle: oklch(0.242 0.036 232);
-
-  --border: oklch(0.295 0.018 230);
-  --input: oklch(0.315 0.02 230);
-  --ring: oklch(0.68 0.095 195);
+  --warning-subtle: oklch(0.246 0.042 78);
+  --warning-subtle-foreground: oklch(0.88 0.075 82);
+  --info: oklch(0.77 0.12 235);
+  --info-foreground: oklch(0.15 0.02 235);
+  --info-subtle: oklch(0.242 0.036 235);
   color-scheme: dark;
+}
+
+/* 2. 深海靛蓝 (Cobalt Sapphire) */
+:root[data-color-theme="cobalt"] {
+  --background: oklch(0.978 0.005 252); --foreground: oklch(0.195 0.022 258);
+  --sidebar: oklch(0.958 0.009 252); --sidebar-foreground: oklch(0.22 0.022 258);
+  --card: oklch(1 0 0); --card-foreground: oklch(0.195 0.022 258);
+  --popover: oklch(1 0 0); --popover-foreground: oklch(0.195 0.022 258);
+  --primary: oklch(0.475 0.165 256); --primary-foreground: oklch(0.99 0.004 256);
+  --secondary: oklch(0.936 0.016 252); --secondary-foreground: oklch(0.25 0.035 256);
+  --muted: oklch(0.945 0.01 252); --muted-foreground: oklch(0.44 0.022 255);
+  --accent: oklch(0.926 0.032 256); --accent-foreground: oklch(0.265 0.075 256);
+  --border: oklch(0.865 0.014 252); --input: oklch(0.85 0.016 252); --ring: oklch(0.51 0.16 256);
+}
+.dark[data-color-theme="cobalt"] {
+  --background: oklch(0.148 0.018 258); --foreground: oklch(0.948 0.008 248);
+  --sidebar: oklch(0.128 0.017 258); --sidebar-foreground: oklch(0.92 0.01 248);
+  --card: oklch(0.188 0.022 258); --card-foreground: oklch(0.948 0.008 248);
+  --popover: oklch(0.202 0.023 258); --popover-foreground: oklch(0.948 0.008 248);
+  --primary: oklch(0.715 0.148 254); --primary-foreground: oklch(0.145 0.025 258);
+  --secondary: oklch(0.248 0.026 258); --secondary-foreground: oklch(0.928 0.012 248);
+  --muted: oklch(0.235 0.02 258); --muted-foreground: oklch(0.715 0.018 250);
+  --accent: oklch(0.268 0.048 256); --accent-foreground: oklch(0.935 0.022 252);
+  --border: oklch(0.292 0.024 258); --input: oklch(0.312 0.026 258); --ring: oklch(0.68 0.145 254);
+}
+
+/* 3. 苍松翡翠 (Emerald Pine) */
+:root[data-color-theme="emerald"] {
+  --background: oklch(0.978 0.005 162); --foreground: oklch(0.2 0.018 168);
+  --sidebar: oklch(0.958 0.008 162); --sidebar-foreground: oklch(0.225 0.018 168);
+  --card: oklch(1 0 0); --card-foreground: oklch(0.2 0.018 168);
+  --popover: oklch(1 0 0); --popover-foreground: oklch(0.2 0.018 168);
+  --primary: oklch(0.455 0.125 162); --primary-foreground: oklch(0.99 0.005 162);
+  --secondary: oklch(0.938 0.015 162); --secondary-foreground: oklch(0.245 0.032 164);
+  --muted: oklch(0.946 0.009 162); --muted-foreground: oklch(0.435 0.018 168);
+  --accent: oklch(0.926 0.03 162); --accent-foreground: oklch(0.25 0.058 162);
+  --border: oklch(0.865 0.013 162); --input: oklch(0.85 0.015 162); --ring: oklch(0.49 0.12 162);
+}
+.dark[data-color-theme="emerald"] {
+  --background: oklch(0.15 0.012 168); --foreground: oklch(0.948 0.008 160);
+  --sidebar: oklch(0.13 0.011 168); --sidebar-foreground: oklch(0.92 0.008 160);
+  --card: oklch(0.19 0.015 168); --card-foreground: oklch(0.948 0.008 160);
+  --popover: oklch(0.204 0.016 168); --popover-foreground: oklch(0.948 0.008 160);
+  --primary: oklch(0.745 0.132 160); --primary-foreground: oklch(0.148 0.024 166);
+  --secondary: oklch(0.248 0.02 168); --secondary-foreground: oklch(0.928 0.012 160);
+  --muted: oklch(0.235 0.015 168); --muted-foreground: oklch(0.715 0.015 164);
+  --accent: oklch(0.268 0.04 162); --accent-foreground: oklch(0.935 0.024 160);
+  --border: oklch(0.29 0.018 168); --input: oklch(0.31 0.02 168); --ring: oklch(0.695 0.125 160);
+}
+
+/* 4. 曜石琥珀 (Obsidian Amber) */
+:root[data-color-theme="amber"] {
+  --background: oklch(0.98 0.005 78); --foreground: oklch(0.205 0.018 55);
+  --sidebar: oklch(0.96 0.009 76); --sidebar-foreground: oklch(0.23 0.018 55);
+  --card: oklch(1 0 0); --card-foreground: oklch(0.205 0.018 55);
+  --popover: oklch(1 0 0); --popover-foreground: oklch(0.205 0.018 55);
+  --primary: oklch(0.495 0.138 56); --primary-foreground: oklch(0.99 0.005 75);
+  --secondary: oklch(0.94 0.016 74); --secondary-foreground: oklch(0.26 0.036 55);
+  --muted: oklch(0.948 0.01 74); --muted-foreground: oklch(0.445 0.02 58);
+  --accent: oklch(0.932 0.034 68); --accent-foreground: oklch(0.28 0.068 54);
+  --border: oklch(0.868 0.014 72); --input: oklch(0.852 0.016 72); --ring: oklch(0.53 0.135 58);
+}
+.dark[data-color-theme="amber"] {
+  --background: oklch(0.152 0.01 58); --foreground: oklch(0.948 0.008 75);
+  --sidebar: oklch(0.132 0.009 58); --sidebar-foreground: oklch(0.92 0.009 75);
+  --card: oklch(0.192 0.013 58); --card-foreground: oklch(0.948 0.008 75);
+  --popover: oklch(0.206 0.014 58); --popover-foreground: oklch(0.948 0.008 75);
+  --primary: oklch(0.775 0.142 68); --primary-foreground: oklch(0.155 0.025 52);
+  --secondary: oklch(0.252 0.018 58); --secondary-foreground: oklch(0.928 0.012 75);
+  --muted: oklch(0.238 0.014 58); --muted-foreground: oklch(0.72 0.016 68);
+  --accent: oklch(0.272 0.042 64); --accent-foreground: oklch(0.94 0.026 72);
+  --border: oklch(0.295 0.016 58); --input: oklch(0.315 0.018 58); --ring: oklch(0.73 0.135 68);
+}
+
+/* 5. 朱砂岩灰 (Vermilion Graphite) */
+:root[data-color-theme="rose"] {
+  --background: oklch(0.979 0.003 15); --foreground: oklch(0.2 0.014 15);
+  --sidebar: oklch(0.959 0.006 15); --sidebar-foreground: oklch(0.225 0.014 15);
+  --card: oklch(1 0 0); --card-foreground: oklch(0.2 0.014 15);
+  --popover: oklch(1 0 0); --popover-foreground: oklch(0.2 0.014 15);
+  --primary: oklch(0.5 0.175 16); --primary-foreground: oklch(0.99 0.004 16);
+  --secondary: oklch(0.94 0.012 16); --secondary-foreground: oklch(0.255 0.03 16);
+  --muted: oklch(0.948 0.007 16); --muted-foreground: oklch(0.44 0.015 16);
+  --accent: oklch(0.932 0.026 16); --accent-foreground: oklch(0.28 0.07 16);
+  --border: oklch(0.868 0.01 16); --input: oklch(0.852 0.012 16); --ring: oklch(0.53 0.17 16);
+}
+.dark[data-color-theme="rose"] {
+  --background: oklch(0.15 0.008 16); --foreground: oklch(0.948 0.006 16);
+  --sidebar: oklch(0.13 0.007 16); --sidebar-foreground: oklch(0.922 0.006 16);
+  --card: oklch(0.19 0.011 16); --card-foreground: oklch(0.948 0.006 16);
+  --popover: oklch(0.205 0.012 16); --popover-foreground: oklch(0.948 0.006 16);
+  --primary: oklch(0.73 0.158 16); --primary-foreground: oklch(0.148 0.022 16);
+  --secondary: oklch(0.25 0.015 16); --secondary-foreground: oklch(0.928 0.008 16);
+  --muted: oklch(0.236 0.012 16); --muted-foreground: oklch(0.715 0.012 16);
+  --accent: oklch(0.27 0.042 16); --accent-foreground: oklch(0.94 0.02 16);
+  --border: oklch(0.292 0.013 16); --input: oklch(0.312 0.015 16); --ring: oklch(0.69 0.15 16);
+}
+
+/* 6. 星云紫罗兰 (Nebula Violet) — 赛博后量子紫电主调 */
+:root[data-color-theme="violet"] {
+  --background: oklch(0.978 0.005 292); --foreground: oklch(0.195 0.022 292);
+  --sidebar: oklch(0.958 0.009 292); --sidebar-foreground: oklch(0.22 0.022 292);
+  --card: oklch(1 0 0); --card-foreground: oklch(0.195 0.022 292);
+  --popover: oklch(1 0 0); --popover-foreground: oklch(0.195 0.022 292);
+  --primary: oklch(0.49 0.185 288); --primary-foreground: oklch(0.99 0.004 288);
+  --secondary: oklch(0.938 0.016 290); --secondary-foreground: oklch(0.26 0.04 288);
+  --muted: oklch(0.946 0.01 290); --muted-foreground: oklch(0.44 0.022 290);
+  --accent: oklch(0.928 0.032 288); --accent-foreground: oklch(0.275 0.08 288);
+  --border: oklch(0.866 0.014 290); --input: oklch(0.85 0.016 290); --ring: oklch(0.525 0.175 288);
+}
+.dark[data-color-theme="violet"] {
+  --background: oklch(0.148 0.018 292); --foreground: oklch(0.948 0.008 288);
+  --sidebar: oklch(0.128 0.017 292); --sidebar-foreground: oklch(0.922 0.01 288);
+  --card: oklch(0.188 0.022 292); --card-foreground: oklch(0.948 0.008 288);
+  --popover: oklch(0.204 0.023 292); --popover-foreground: oklch(0.948 0.008 288);
+  --primary: oklch(0.735 0.165 288); --primary-foreground: oklch(0.148 0.028 292);
+  --secondary: oklch(0.25 0.028 292); --secondary-foreground: oklch(0.93 0.012 288);
+  --muted: oklch(0.236 0.02 292); --muted-foreground: oklch(0.718 0.018 288);
+  --accent: oklch(0.272 0.052 288); --accent-foreground: oklch(0.94 0.025 288);
+  --border: oklch(0.295 0.024 292); --input: oklch(0.315 0.026 292); --ring: oklch(0.695 0.155 288);
+}
+
+/* 7. 极光晴空 (Aurora Sky) — 高透清新天青蓝 */
+:root[data-color-theme="sky"] {
+  --background: oklch(0.98 0.005 228); --foreground: oklch(0.198 0.02 238);
+  --sidebar: oklch(0.96 0.009 228); --sidebar-foreground: oklch(0.222 0.02 238);
+  --card: oklch(1 0 0); --card-foreground: oklch(0.198 0.02 238);
+  --popover: oklch(1 0 0); --popover-foreground: oklch(0.198 0.02 238);
+  --primary: oklch(0.5 0.135 232); --primary-foreground: oklch(0.99 0.004 232);
+  --secondary: oklch(0.938 0.015 228); --secondary-foreground: oklch(0.25 0.032 232);
+  --muted: oklch(0.946 0.009 228); --muted-foreground: oklch(0.438 0.02 234);
+  --accent: oklch(0.928 0.028 232); --accent-foreground: oklch(0.26 0.062 232);
+  --border: oklch(0.866 0.013 228); --input: oklch(0.85 0.015 228); --ring: oklch(0.53 0.13 232);
+}
+.dark[data-color-theme="sky"] {
+  --background: oklch(0.15 0.016 234); --foreground: oklch(0.95 0.008 225);
+  --sidebar: oklch(0.13 0.015 234); --sidebar-foreground: oklch(0.924 0.009 225);
+  --card: oklch(0.19 0.019 234); --card-foreground: oklch(0.95 0.008 225);
+  --popover: oklch(0.205 0.02 234); --popover-foreground: oklch(0.95 0.008 225);
+  --primary: oklch(0.755 0.132 228); --primary-foreground: oklch(0.148 0.024 234);
+  --secondary: oklch(0.25 0.024 234); --secondary-foreground: oklch(0.93 0.01 225);
+  --muted: oklch(0.236 0.018 234); --muted-foreground: oklch(0.72 0.016 228);
+  --accent: oklch(0.27 0.044 230); --accent-foreground: oklch(0.94 0.022 226);
+  --border: oklch(0.292 0.022 234); --input: oklch(0.312 0.024 234); --ring: oklch(0.71 0.125 228);
+}
+
+/* 8. 水墨曜黑 (Architectural Ink) */
+:root[data-color-theme="mono"] {
+  --background: oklch(0.98 0 0); --foreground: oklch(0.165 0 0);
+  --sidebar: oklch(0.96 0 0); --sidebar-foreground: oklch(0.2 0 0);
+  --card: oklch(1 0 0); --card-foreground: oklch(0.165 0 0);
+  --popover: oklch(1 0 0); --popover-foreground: oklch(0.165 0 0);
+  --primary: oklch(0.21 0 0); --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.935 0 0); --secondary-foreground: oklch(0.21 0 0);
+  --muted: oklch(0.948 0 0); --muted-foreground: oklch(0.435 0 0);
+  --accent: oklch(0.922 0 0); --accent-foreground: oklch(0.165 0 0);
+  --border: oklch(0.868 0 0); --input: oklch(0.852 0 0); --ring: oklch(0.32 0 0);
+}
+.dark[data-color-theme="mono"] {
+  --background: oklch(0.138 0 0); --foreground: oklch(0.955 0 0);
+  --sidebar: oklch(0.118 0 0); --sidebar-foreground: oklch(0.925 0 0);
+  --card: oklch(0.178 0 0); --card-foreground: oklch(0.955 0 0);
+  --popover: oklch(0.195 0 0); --popover-foreground: oklch(0.955 0 0);
+  --primary: oklch(0.935 0 0); --primary-foreground: oklch(0.145 0 0);
+  --secondary: oklch(0.245 0 0); --secondary-foreground: oklch(0.935 0 0);
+  --muted: oklch(0.228 0 0); --muted-foreground: oklch(0.715 0 0);
+  --accent: oklch(0.268 0 0); --accent-foreground: oklch(0.96 0 0);
+  --border: oklch(0.285 0 0); --input: oklch(0.305 0 0); --ring: oklch(0.78 0 0);
 }
 
 @layer base {
@@ -155,39 +340,40 @@
   }
   html {
     @apply scroll-smooth;
+    text-autospace: normal;
   }
   body {
     @apply bg-background text-foreground font-sans antialiased selection:bg-primary/20 selection:text-foreground;
     margin: 0;
-    min-height: 100vh;
-    min-height: 100dvh;
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+    line-height: 1.55;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    text-rendering: optimizeLegibility;
   }
   #root {
-    min-height: 100vh;
-    min-height: 100dvh;
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
   }
   ::-webkit-scrollbar {
-    width: 7px;
-    height: 7px;
+    width: 6px;
+    height: 6px;
   }
   ::-webkit-scrollbar-track {
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    background: color-mix(in oklch, var(--muted-foreground) 28%, transparent);
+    background: color-mix(in oklch, var(--muted-foreground) 26%, transparent);
     border-radius: 9999px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: color-mix(in oklch, var(--muted-foreground) 45%, transparent);
+    background: color-mix(in oklch, var(--muted-foreground) 44%, transparent);
   }
   @media (prefers-reduced-motion: reduce) {
-    html {
-      scroll-behavior: auto;
-    }
-    *,
-    *::before,
-    *::after {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after {
       animation-duration: 0.01ms !important;
       animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;
@@ -198,5 +384,20 @@
 @layer utilities {
   .app-surface {
     background-color: var(--background);
+  }
+  .surface-elevated {
+    box-shadow:
+      0 1px 2px 0 color-mix(in oklch, var(--foreground) 4%, transparent),
+      0 0 0 1px color-mix(in oklch, var(--border) 60%, transparent);
+  }
+  .mesh-grid-bg {
+    background-image: radial-gradient(
+      color-mix(in oklch, var(--primary) 18%, transparent) 1px,
+      transparent 1px
+    );
+    background-size: 18px 18px;
+  }
+  .animate-radar-pulse {
+    animation: radar-pulse 2.8s ease-in-out infinite;
   }
 }

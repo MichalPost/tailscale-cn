@@ -28,6 +28,21 @@ const GLYPHS: Record<PageId, ReactNode> = {
       d="M12 3.2 20 7.4v9.2L12 20.8 4 16.6V7.4L12 3.2Zm0 2.2L6.2 8.4v7.2L12 18.6l5.8-3V8.4L12 5.4Zm0 3.3a3.3 3.3 0 1 1 0 6.6 3.3 3.3 0 0 1 0-6.6Z"
     />
   ),
+  topology: (
+    <>
+      <circle cx="12" cy="12" r="2.6" fill="currentColor" />
+      <circle cx="5.2" cy="6.5" r="1.9" fill="currentColor" />
+      <circle cx="18.8" cy="6.5" r="1.9" fill="currentColor" />
+      <circle cx="5.8" cy="18" r="1.9" fill="currentColor" />
+      <circle cx="18.2" cy="18" r="1.9" fill="currentColor" />
+      <path
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        d="M6.8 7.8 10 10.4M17.2 7.8 14 10.4M7.2 16.7 10.1 13.8M16.8 16.7 13.9 13.8"
+      />
+    </>
+  ),
   devices: (
     <path
       fill="currentColor"

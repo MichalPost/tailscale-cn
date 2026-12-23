@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
-import { FolderOpen, Globe, Lock, Plus, RefreshCw, ShieldAlert } from "lucide-react";
+import {
+  FolderOpen,
+  Globe,
+  Lock,
+  Plus,
+  Radar,
+  RefreshCw,
+  ShieldAlert,
+} from "lucide-react";
 import { toast } from "sonner";
+import { SurfaceAction } from "@/components/console/ActionPrimitives";
 import { PageContainer, PageHeader } from "@/components/console/PageHeader";
 import { SegmentedControl } from "@/components/console/SegmentedControl";
 import { Badge } from "@/components/ui/badge";
@@ -12,6 +21,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { InlineCode } from "@/components/ui/code";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -22,7 +32,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { getServeNames, pickDirectory, setServeName } from "@/lib/desktop";
-import type { ServeStatusView, StatusView } from "@/lib/tailscale";
+import {
+  tsApi,
+  type LocalPortInfo,
+  type ServeStatusView,
+  type StatusView,
+} from "@/lib/tailscale";
+import { ServeTargetSchema, validateField } from "@/lib/validators";
 import { ServeMappingList } from "@/pages/serve/ServeMappingList";
 
 type ScopeMode = "serve" | "funnel";
@@ -69,6 +85,8 @@ export function ServePage({
 }) {
   const [view, setView] = useState<ServeStatusView | null>(null);
   const [names, setNames] = useState<Record<string, string>>({});
+  const [localPorts, setLocalPorts] = useState<LocalPortInfo[]>([]);
+  const [scanningPorts, setScanningPorts] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const [scope, setScope] = useState<ScopeMode>("serve");
@@ -79,13 +97,22 @@ export function ServePage({
 
   const isFunnel = scope === "funnel";
 
+  const scanPorts = useCallback(async () => {
+    setScanningPorts(true);
+    try {
+      const list = await tsApi.scanLocalPorts();
+      setLocalPorts(list);
+    } catch {
+      /* ignore non-critical scan error */
+    } finally {
+      setScanningPorts(false);
+    }
+  }, []);
+
   const reload = useCallback(async () => {
     setLoading(true);
     try {
-      const [s, aliasMap] = await Promise.all([
-        onRefresh(),
-        getServeNames(),
-      ]);
+      const [s, aliasMap] = await Promise.all([onRefresh(), getServeNames()]);
       setView(s);
       setNames(aliasMap);
     } catch (e) {
@@ -97,7 +124,8 @@ export function ServePage({
 
   useEffect(() => {
     void reload();
-  }, [reload]);
+    void scanPorts();
+  }, [reload, scanPorts]);
 
   const handleScopeChange = (next: ScopeMode) => {
     setScope(next);
@@ -127,10 +155,14 @@ export function ServePage({
     (isFunnel &&
       !FUNNEL_PORTS.includes(listenPort.trim() as (typeof FUNNEL_PORTS)[number]));
 
+  const targetErr = target.trim()
+    ? validateField(ServeTargetSchema, target)
+    : null;
+
   const handleCreate = async () => {
     const cleanTarget = target.trim();
-    if (!cleanTarget) {
-      toast.error("请填写本机目标端口、URL 或静态文件夹路径");
+    if (!cleanTarget || targetErr) {
+      toast.error(targetErr || "请填写本机目标端口、URL 或静态文件夹路径");
       return;
     }
     if (portInvalid) {
@@ -151,7 +183,7 @@ export function ServePage({
       );
       await reload();
     } catch {
-      /* 错误已由 App runAction 捕获并格式化展示 */
+      /* handled by runAction */
     }
   };
 
@@ -164,24 +196,34 @@ export function ServePage({
   return (
     <PageContainer>
       <PageHeader
-        title="服务暴露"
+        title="服务暴露 (Serve / Funnel)"
         badge={
           <Badge variant={isFunnel ? "warning" : "info"}>
             {isFunnel ? "公网暴露 (Funnel)" : "组网服务分享 (Serve)"}
           </Badge>
         }
-        description="将本机正在运行的 Web 应用、API 端口或本地静态目录反向代理至组网域名（自动签发 Let's Encrypt HTTPS 证书），或按需开启公网暴露。"
+        description="自动扫描本机正在运行的 Web / AI / 开发端口，一键挂载至自动签发 HTTPS 证书的组网域名，并支持手机扫码直达与实时连通探测。"
         actions={
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            loading={loading}
-            onClick={() => void reload()}
-          >
-            <RefreshCw />
-            刷新规则
-          </Button>
+          <>
+            <Button
+              size="sm"
+              variant="outline"
+              loading={scanningPorts}
+              onClick={() => void scanPorts()}
+            >
+              <Radar />
+              扫描本机端口
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              loading={loading}
+              onClick={() => void reload()}
+            >
+              <RefreshCw />
+              刷新规则
+            </Button>
+          </>
         }
       />
 
@@ -191,7 +233,8 @@ export function ServePage({
             <div>
               <CardTitle>新建反向代理 / 端口转发</CardTitle>
               <CardDescription>
-                底层使用 <code className="font-mono">--bg --set-path</code> 后台持久化运行，关闭客户端窗口后依然在线。
+                底层使用 <InlineCode>--bg --set-path</InlineCode>{" "}
+                守护进程常驻托管，关闭界面依然在线。
               </CardDescription>
             </div>
             <SegmentedControl
@@ -204,16 +247,49 @@ export function ServePage({
         </CardHeader>
 
         <CardContent className="space-y-4">
+          {/* 新增：本机活跃监听端口雷达胶囊快选 */}
+          {localPorts.length > 0 ? (
+            <div className="space-y-1.5 rounded-lg border border-border bg-muted/30 p-3">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-foreground">
+                  检测到本机活跃监听服务（点击一键填入转发目标）
+                </span>
+                <Badge variant="neutral">{localPorts.length} 个端口</Badge>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {localPorts.slice(0, 14).map((lp) => {
+                  const selected = target.trim() === String(lp.port);
+                  return (
+                    <SurfaceAction
+                      key={lp.port}
+                      hint={`${lp.processName || "本地进程"} · 监听 ${lp.bindAddr}:${lp.port}`}
+                      onClick={() => setTarget(String(lp.port))}
+                      className={
+                        selected
+                          ? "inline-flex items-center gap-1.5 rounded-md border border-primary bg-accent px-2.5 py-1 text-xs font-semibold text-accent-foreground"
+                          : "inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-xs text-foreground transition-colors hover:border-primary/40 hover:bg-muted"
+                      }
+                    >
+                      <span className="font-mono font-semibold text-primary">
+                        :{lp.port}
+                      </span>
+                      <span className="text-muted-foreground">{lp.hint}</span>
+                    </SurfaceAction>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+
           {isFunnel ? (
             <div className="flex items-start gap-2.5 rounded-md border border-warning/40 bg-warning-subtle/50 px-3 py-2.5 text-xs text-warning-subtle-foreground">
               <ShieldAlert className="mt-0.5 size-4 shrink-0 text-warning" />
               <div className="space-y-0.5 leading-relaxed">
                 <p className="font-semibold">公网暴露安全提示</p>
                 <p>
-                  开启 Funnel 后，互联网上任何知道{" "}
-                  <code className="font-mono">{previewHost}</code>{" "}
-                  的人均可直接访问该本地目标。外部端口仅支持 443 / 8443 / 10000，且须在云端开启 HTTPS 证书与{" "}
-                  <code className="font-mono">funnel</code> 节点属性。
+                  开启 Funnel 后，公网任何知道 <InlineCode>{previewHost}</InlineCode>{" "}
+                  的用户均可直接访问该服务。外部端口仅限 443 / 8443 / 10000，且须在云端策略授予{" "}
+                  <InlineCode>funnel</InlineCode> 节点属性。
                 </p>
               </div>
             </div>
@@ -224,7 +300,9 @@ export function ServePage({
               <Label className="text-xs">监听协议</Label>
               <Select
                 value={protocol}
-                onValueChange={(v) => handleProtocolChange(v as ProtoMode)}
+                onValueChange={(v: string) =>
+                  handleProtocolChange(v as ProtoMode)
+                }
               >
                 <SelectTrigger className="w-full text-xs">
                   <SelectValue />
@@ -245,11 +323,14 @@ export function ServePage({
 
             <div className="space-y-1.5">
               <Label htmlFor="serve-listen-port" className="text-xs">
-                外部监听端口 {isFunnel ? "(仅限 443/8443/10000)" : ""}
+                外部监听端口 {isFunnel ? "(443 / 8443 / 10000)" : ""}
               </Label>
               {isFunnel ? (
                 <Select value={listenPort} onValueChange={setListenPort}>
-                  <SelectTrigger id="serve-listen-port" className="w-full font-mono text-xs">
+                  <SelectTrigger
+                    id="serve-listen-port"
+                    className="w-full font-mono text-xs"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -274,7 +355,7 @@ export function ServePage({
 
             <div className="space-y-1.5">
               <Label htmlFor="serve-mount-path" className="text-xs">
-                URL 挂载路径 {protocol === "tcp" ? "(TCP 模式不适用)" : ""}
+                URL 挂载路径 {protocol === "tcp" ? "(TCP 不适用)" : ""}
               </Label>
               <Input
                 id="serve-mount-path"
@@ -289,14 +370,15 @@ export function ServePage({
 
           <div className="space-y-1.5">
             <Label htmlFor="serve-target" className="text-xs">
-              本机转发目标（本地端口号、http://127.0.0.1:端口 或本地文件夹绝对路径）
+              本机转发目标（本地端口号、http://127.0.0.1:端口 或静态文件夹路径）
             </Label>
             <div className="flex flex-wrap gap-2">
               <Input
                 id="serve-target"
                 className="min-w-60 flex-1 font-mono text-xs"
-                placeholder="例如 3000、http://127.0.0.1:8080 或 D:\Site\dist"
+                placeholder="例如 3000、http://127.0.0.1:11434 或 D:\Site\dist"
                 value={target}
+                aria-invalid={Boolean(targetErr)}
                 onChange={(e) => setTarget(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") void handleCreate();
@@ -304,7 +386,6 @@ export function ServePage({
               />
               {protocol !== "tcp" ? (
                 <Button
-                  type="button"
                   size="sm"
                   variant="outline"
                   onClick={async () => {
@@ -321,9 +402,8 @@ export function ServePage({
                 </Button>
               ) : null}
               <Button
-                type="button"
                 size="sm"
-                disabled={busy || !target.trim() || portInvalid}
+                disabled={busy || !target.trim() || portInvalid || Boolean(targetErr)}
                 onClick={() => void handleCreate()}
               >
                 {isFunnel ? <Globe /> : <Lock />}
@@ -331,9 +411,12 @@ export function ServePage({
                 发布映射
               </Button>
             </div>
+            {targetErr ? (
+              <p className="text-xs text-destructive">{targetErr}</p>
+            ) : null}
           </div>
 
-          <div className="rounded-md border border-border/70 bg-muted/30 px-3 py-2 font-mono text-[11px] text-muted-foreground">
+          <div className="rounded-md border border-border/70 bg-muted/30 px-3 py-2 font-mono text-[11px] text-muted-foreground break-all">
             预计访问入口：{" "}
             <span className="text-foreground">
               {protocol}://{previewHost}
@@ -356,16 +439,21 @@ export function ServePage({
         view={view}
         names={names}
         busy={busy}
-        onSaveName={async (id, alias) => {
+        onSaveName={async (id: string, alias: string) => {
           await setServeName(id, alias);
           setNames(await getServeNames());
           toast.success("已更新映射备注名");
         }}
-        onRemove={async (lp, proto, p, fn) => {
+        onRemove={async (
+          lp: string,
+          proto: string,
+          p: string,
+          fn: boolean,
+        ) => {
           await onRemove(lp, proto, p, fn);
           await reload();
         }}
-        onReset={async (fn) => {
+        onReset={async (fn: boolean) => {
           await onReset(fn);
           await reload();
         }}
