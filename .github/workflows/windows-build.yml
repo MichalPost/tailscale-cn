@@ -149,7 +149,7 @@ jobs:
   # 彻底解决此前耦合在 Windows 任务内因下游失败而永远不写缓存、每次重复编译 Go 内核的顽疾！
   # ============================================================================
   prepare_kernel:
-    name: 准备内嵌内核 (v${{ env.TAILSCALE_VERSION }})
+    name: 准备内嵌内核
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
