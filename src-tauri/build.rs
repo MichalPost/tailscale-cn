@@ -62,6 +62,22 @@ fn main() {
         let _ = fs::write(&license_file, BSD_LICENSE_FALLBACK);
     }
 
+    // Debug 构建（tauri dev / cargo test）缺少预置内核时自动补齐空占位文件，避免被 tauri-build 阻断；
+    // 占位文件 <= 11 字节（cli.rs/kernel.rs 要求 > 64 字节才视为内嵌内核），不会影响真实内核构建或 Release 校验。
+    if std::env::var("PROFILE").as_deref() == Ok("debug") {
+        let _ = fs::create_dir_all(kernel_dir);
+        for name in ["tailscale.exe", "tailscaled.exe", "wintun.dll"] {
+            let p = kernel_dir.join(name);
+            if !p.exists() {
+                let _ = fs::write(&p, b"placeholder");
+            }
+        }
+        let version_file = kernel_dir.join("VERSION.txt");
+        if !version_file.exists() {
+            let _ = fs::write(&version_file, "");
+        }
+    }
+
     let git_sha = resolve_git_sha();
     let build_date = std::env::var("TAILCN_BUILD_DATE")
         .ok()

@@ -41,27 +41,30 @@ pub async fn kick_ipn_nonblocking() -> Result<String, String> {
             "WantRunningSet": true
         })
     };
-    if localapi::request("PATCH", "/localapi/v0/prefs", Some(patch.to_string()))
-        .await
-        .is_ok()
-    {
-        invalidate_status_cache();
-        tokio::time::sleep(Duration::from_millis(350)).await;
-        if let Ok(next) = daemon_reachable().await {
-            if next != "NoState" {
-                return Ok(next);
-            }
+    let _ = localapi::request("PATCH", "/localapi/v0/prefs", Some(patch.to_string())).await;
+    let _ = localapi::request("POST", "/localapi/v0/start", Some("{}".to_string())).await;
+    invalidate_status_cache();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    if let Ok(next) = daemon_reachable().await {
+        if next != "NoState" {
+            return Ok(next);
         }
     }
 
     let program = cli_program();
+    #[cfg(windows)]
+    {
+        let mut set_cmd = hidden_tokio_command(&program);
+        set_cmd.args(["set", "--unattended=true"]);
+        let _ = tokio::time::timeout(Duration::from_secs(4), set_cmd.output()).await;
+    }
     let mut cmd = hidden_tokio_command(&program);
     #[cfg(windows)]
-    cmd.args(["up", "--unattended=true", "--timeout=4s"]);
+    cmd.args(["up", "--unattended=true", "--timeout=5s"]);
     #[cfg(not(windows))]
-    cmd.args(["up", "--timeout=4s"]);
+    cmd.args(["up", "--timeout=5s"]);
 
-    let _ = tokio::time::timeout(Duration::from_secs(5), cmd.output()).await;
+    let _ = tokio::time::timeout(Duration::from_secs(6), cmd.output()).await;
     invalidate_status_cache();
     daemon_reachable().await
 }
@@ -81,15 +84,37 @@ pub async fn set_running(want: bool) -> Result<String, String> {
             }
         }
 
-        let patch = json!({
-            "WantRunning": true,
-            "WantRunningSet": true
-        });
+        let patch = if cfg!(windows) {
+            json!({
+                "WantRunning": true,
+                "WantRunningSet": true,
+                "ForceDaemon": true,
+                "ForceDaemonSet": true
+            })
+        } else {
+            json!({
+                "WantRunning": true,
+                "WantRunningSet": true
+            })
+        };
         if localapi::request("PATCH", "/localapi/v0/prefs", Some(patch.to_string()))
             .await
             .is_ok()
         {
+            tokio::time::sleep(Duration::from_millis(250)).await;
             invalidate_status_cache();
+            let cur_state = daemon_reachable().await.unwrap_or_default();
+            if cur_state == "NoState" {
+                let next = kick_ipn_nonblocking().await?;
+                invalidate_status_cache();
+                if next == "NeedsLogin" {
+                    return Err("当前设备需要登录，请点击「浏览器登录」完成验证。".into());
+                }
+                return Ok(format!("已发起组网连接（状态：{next}）"));
+            }
+            if cur_state == "NeedsLogin" {
+                return Err("当前设备需要登录，请点击「浏览器登录」完成验证。".into());
+            }
             return Ok("已连接组网".into());
         }
 

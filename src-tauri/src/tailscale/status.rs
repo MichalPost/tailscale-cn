@@ -67,22 +67,12 @@ fn parse_location(v: &Value) -> Option<PeerLocationView> {
     let loc = v.get("Location")?.as_object()?;
     let country = loc.get("Country").and_then(Value::as_str).unwrap_or("").to_string();
     let city = loc.get("City").and_then(Value::as_str).unwrap_or("").to_string();
-    if country.is_empty() && city.is_empty() {
-        return None;
-    }
+    if country.is_empty() && city.is_empty() { return None; }
     Some(PeerLocationView {
         country,
-        country_code: loc
-            .get("CountryCode")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string(),
+        country_code: loc.get("CountryCode").and_then(Value::as_str).unwrap_or("").to_string(),
         city,
-        city_code: loc
-            .get("CityCode")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string(),
+        city_code: loc.get("CityCode").and_then(Value::as_str).unwrap_or("").to_string(),
         latitude: loc.get("Latitude").and_then(Value::as_f64),
         longitude: loc.get("Longitude").and_then(Value::as_f64),
     })
@@ -231,14 +221,8 @@ fn index_users(raw: &Value) -> (HashMap<u64, AccountView>, Option<AccountView>) 
                 display_name: str_field(u, "DisplayName"),
                 profile_pic_url: str_field(u, "ProfilePicURL"),
             };
-            if fallback.is_none() {
-                fallback = Some(acct.clone());
-            }
-            if let Some(id) = u
-                .get("ID")
-                .and_then(Value::as_u64)
-                .or_else(|| k.parse::<u64>().ok())
-            {
+            if fallback.is_none() { fallback = Some(acct.clone()); }
+            if let Some(id) = u.get("ID").and_then(Value::as_u64).or_else(|| k.parse::<u64>().ok()) {
                 index.insert(id, acct);
             }
         }
@@ -280,15 +264,56 @@ fn admin_console_url(control_url: &str) -> String {
     }
 }
 
-fn build_status_view(raw: Value, prefs_val: Option<Value>, source: &str) -> StatusView {
+fn extract_account_from_profile_obj(v: &Value) -> Option<AccountView> {
+    let login_name = str_field(v, "LoginName");
+    let display_name = str_field(v, "DisplayName");
+    if login_name.is_empty() && display_name.is_empty() {
+        return None;
+    }
+    Some(AccountView { login_name, display_name, profile_pic_url: str_field(v, "ProfilePicURL") })
+}
+
+fn extract_account_from_prefs(prefs_val: &Value) -> Option<AccountView> {
+    ["/Config/UserProfile", "/Persist/UserProfile"]
+        .into_iter()
+        .find_map(|ptr| prefs_val.pointer(ptr).and_then(extract_account_from_profile_obj))
+}
+
+fn extract_tailnet_from_profile(profile_val: &Value) -> Option<CurrentTailnetView> {
+    let np = profile_val.get("NetworkProfile")?;
+    let name = { let d = str_field(np, "DisplayName"); if !d.is_empty() { d } else { str_field(np, "DomainName") } };
+    let magic = str_field(np, "MagicDNSName").trim_end_matches('.').to_string();
+    if name.is_empty() && magic.is_empty() { return None; }
+    Some(CurrentTailnetView { name, magic_dns_suffix: magic, magic_dns_enabled: false })
+}
+
+fn build_status_view(
+    raw: Value,
+    prefs_val: Option<Value>,
+    current_profile: Option<Value>,
+    source: &str,
+) -> StatusView {
+    let prefs = prefs_val.as_ref().map(parse_prefs_value).unwrap_or_else(|| PrefsView {
+        ssh_server_supported: !cfg!(windows),
+        auto_update_supported: daemon_program().is_none(),
+        ..Default::default()
+    });
     let (user_map, first_user) = index_users(&raw);
     let empty_val = Value::Null;
     let self_node = raw.get("Self").unwrap_or(&empty_val);
     let self_uid = self_node.get("UserID").and_then(Value::as_u64);
-    let account = self_uid
+    let mut account = self_uid
         .and_then(|id| user_map.get(&id).cloned())
         .or(first_user)
         .unwrap_or_default();
+    if !prefs.logged_out && account.login_name.is_empty() && account.display_name.is_empty() {
+        account = current_profile
+            .as_ref()
+            .and_then(|p| p.get("UserProfile"))
+            .and_then(extract_account_from_profile_obj)
+            .or_else(|| prefs_val.as_ref().and_then(extract_account_from_prefs))
+            .unwrap_or(account);
+    }
     let self_view = map_node(self_node, true, &account.display_name, true);
 
     let mut peers = Vec::new();
@@ -298,58 +323,33 @@ fn build_status_view(raw: Value, prefs_val: Option<Value>, source: &str) -> Stat
             let uid = v.get("UserID").and_then(Value::as_u64);
             let label = uid
                 .and_then(|id| user_map.get(&id))
-                .map(|u| {
-                    if !u.display_name.is_empty() {
-                        u.display_name.as_str()
-                    } else {
-                        u.login_name.as_str()
-                    }
-                })
+                .map(|u| if !u.display_name.is_empty() { u.display_name.as_str() } else { u.login_name.as_str() })
                 .unwrap_or("");
-            let same_user = self_uid.is_some() && uid == self_uid;
-            peers.push(map_node(v, false, label, same_user));
+            peers.push(map_node(v, false, label, self_uid.is_some() && uid == self_uid));
         }
     }
     peers.sort_by_cached_key(|p| (!p.online, p.hostname.to_ascii_lowercase()));
 
-    let prefs = prefs_val
-        .as_ref()
-        .map(parse_prefs_value)
-        .unwrap_or_else(|| PrefsView {
-            ssh_server_supported: !cfg!(windows),
-            auto_update_supported: daemon_program().is_none(),
-            ..Default::default()
-        });
-
-    let current_tailnet = raw.get("CurrentTailnet").and_then(|ct| {
-        if ct.is_null() {
-            return None;
-        }
+    let mut current_tailnet = raw.get("CurrentTailnet").and_then(|ct| {
+        if ct.is_null() { return None; }
         Some(CurrentTailnetView {
             name: str_field(ct, "Name"),
-            magic_dns_suffix: str_field(ct, "MagicDNSSuffix")
-                .trim_end_matches('.')
-                .to_string(),
+            magic_dns_suffix: str_field(ct, "MagicDNSSuffix").trim_end_matches('.').to_string(),
             magic_dns_enabled: bool_field(ct, "MagicDNSEnabled"),
         })
     });
+    if !prefs.logged_out && current_tailnet.is_none() {
+        current_tailnet = current_profile.as_ref().and_then(extract_tailnet_from_profile);
+    }
 
     let magic_dns_suffix = current_tailnet
         .as_ref()
         .map(|ct| ct.magic_dns_suffix.clone())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| {
-            str_field(&raw, "MagicDNSSuffix")
-                .trim_end_matches('.')
-                .to_string()
-        });
+        .unwrap_or_else(|| str_field(&raw, "MagicDNSSuffix").trim_end_matches('.').to_string());
 
     let backend_state = str_field(&raw, "BackendState");
-    let self_online = backend_state == "Running";
-    let path_summary = summarize(&peers, self_online);
-    let admin_url = admin_console_url(&prefs.control_url);
-    let auth_url = str_field(&raw, "AuthURL");
-
+    let path_summary = summarize(&peers, backend_state == "Running");
     StatusView {
         backend_state,
         version: str_field(&raw, "Version"),
@@ -360,12 +360,12 @@ fn build_status_view(raw: Value, prefs_val: Option<Value>, source: &str) -> Stat
         self_relay: self_view.relay,
         magic_dns_suffix,
         peers,
+        admin_url: admin_console_url(&prefs.control_url),
         prefs,
         account,
         path_summary,
         source: source.to_string(),
-        admin_url,
-        auth_url,
+        auth_url: str_field(&raw, "AuthURL"),
         self_tags: self_view.tags,
         self_key_expiry: self_view.key_expiry,
         self_expired: self_view.expired,
@@ -389,7 +389,17 @@ pub async fn get_status_arc() -> Result<Arc<StatusView>, String> {
         localapi::get_json("/localapi/v0/status"),
         localapi::get_json("/localapi/v0/prefs")
     ) {
-        build_status_view(raw_status, prefs_res.ok(), "localapi")
+        let user_empty = raw_status
+            .get("User")
+            .and_then(Value::as_object)
+            .map(|m| m.is_empty())
+            .unwrap_or(true);
+        let current_profile = if user_empty {
+            localapi::get_json("/localapi/v0/profiles/current").await.ok()
+        } else {
+            None
+        };
+        build_status_view(raw_status, prefs_res.ok(), current_profile, "localapi")
     } else {
         let (st_res, pr_res) = tokio::join!(
             run_cli_async(&["status", "--json"]),
@@ -401,7 +411,7 @@ pub async fn get_status_arc() -> Result<Arc<StatusView>, String> {
         let prefs_val = pr_res
             .ok()
             .and_then(|t| serde_json::from_str::<Value>(&t).ok());
-        build_status_view(raw, prefs_val, "cli")
+        build_status_view(raw, prefs_val, None, "cli")
     };
 
     let arc = Arc::new(view);
@@ -457,5 +467,26 @@ mod tests {
         assert_eq!(classify_path(true, true, "198.51.100.2:41641", "", false), "direct");
         assert_eq!(classify_path(true, true, "", "", false), "derp");
         assert_eq!(classify_path(true, false, "", "", false), "idle");
+    }
+
+    #[test]
+    fn hydrates_account_and_tailnet_when_nostate_and_logged_in() {
+        let raw = serde_json::json!({ "BackendState": "NoState", "User": null, "Self": { "HostName": "WIN" } });
+        let prefs = serde_json::json!({ "LoggedOut": false, "Config": { "UserProfile": { "LoginName": "u@gh", "DisplayName": "U" } } });
+        let prof = serde_json::json!({ "NetworkProfile": { "DisplayName": "u.github", "MagicDNSName": "tail1.ts.net." } });
+        let v = build_status_view(raw, Some(prefs), Some(prof), "localapi");
+        assert_eq!(v.account.login_name, "u@gh");
+        assert_eq!(v.current_tailnet.as_ref().map(|t| t.name.as_str()), Some("u.github"));
+        assert_eq!(v.magic_dns_suffix, "tail1.ts.net");
+    }
+
+    #[test]
+    fn does_not_hydrate_account_when_logged_out() {
+        let raw = serde_json::json!({ "BackendState": "NeedsLogin", "User": null, "Self": { "HostName": "WIN" } });
+        let prefs = serde_json::json!({ "LoggedOut": true, "Config": { "UserProfile": { "LoginName": "u@gh", "DisplayName": "U" } } });
+        let prof = serde_json::json!({ "UserProfile": { "LoginName": "u@gh" }, "NetworkProfile": { "DisplayName": "u.github" } });
+        let v = build_status_view(raw, Some(prefs), Some(prof), "localapi");
+        assert!(v.account.login_name.is_empty());
+        assert!(v.current_tailnet.is_none());
     }
 }

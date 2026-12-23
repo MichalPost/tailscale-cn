@@ -35,8 +35,10 @@ type TrayTabId = "peers" | "exit" | "quick";
 const EMPTY_TELEMETRY: TelemetrySnapshot = {
   rxBps: 0,
   txBps: 0,
-  history: [],
+  totalRxBytes: 0,
+  totalTxBytes: 0,
   peerRates: {},
+  samples: [],
 };
 
 export function TrayFlyoutApp() {
@@ -155,9 +157,9 @@ export function TrayFlyoutApp() {
     try {
       const rep = await ts.batchUpgradeDirect();
       setPunchFeedback(
-        rep.upgraded > 0
-          ? `已成功将 ${rep.upgraded}/${rep.attempted} 台节点升级为直连`
-          : `已尝试 ${rep.attempted} 台节点打洞，建议打开直连攻坚查看 NAT 破局方案`,
+        rep.upgradedCount > 0
+          ? `已成功将 ${rep.upgradedCount}/${rep.totalAttempted} 台节点升级为直连`
+          : `已尝试 ${rep.totalAttempted} 台节点打洞，建议打开直连攻坚查看 NAT 破局方案`,
       );
       await fetchStatus(false);
     } catch (e) {
@@ -178,8 +180,10 @@ export function TrayFlyoutApp() {
         const res = await ts.upgradePeerDirect(ip);
         setPeerFeedback((prev) => ({
           ...prev,
-          [peer.id]: res.upgraded
-            ? `已切直连 (${res.bestLatencyMs.toFixed(1)}ms)`
+          [peer.id]: res.upgradedToDirect
+            ? res.bestLatencyMs != null
+              ? `已切直连 (${res.bestLatencyMs.toFixed(1)}ms)`
+              : "已切直连"
             : res.afterPath === "peer-relay"
               ? "走节点中继"
               : "仍受限于对称 NAT",
@@ -203,7 +207,9 @@ export function TrayFlyoutApp() {
       setPeerFeedback((prev) => ({
         ...prev,
         [peer.id]:
-          res.latencyMs > 0 ? `${res.latencyMs.toFixed(1)} ms` : "已响应",
+          res.latencyMs != null && res.latencyMs > 0
+            ? `${res.latencyMs.toFixed(1)} ms`
+            : "已响应",
       }));
     } catch {
       setPeerFeedback((prev) => ({ ...prev, [peer.id]: "探测超时" }));

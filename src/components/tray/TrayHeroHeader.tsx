@@ -15,7 +15,7 @@ import {
 import { useTheme } from "next-themes";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Code } from "@/components/ui/code";
+import { InlineCode } from "@/components/ui/code";
 import { Switch } from "@/components/ui/switch";
 import {
   Tooltip,
@@ -54,7 +54,7 @@ export function TrayHeroHeader({
   onOpenPage,
 }: TrayHeroHeaderProps) {
   const { resolvedTheme, setTheme } = useTheme();
-  const { copiedKey, copyText } = useCopyFeedback();
+  const { copiedKey, copyWithFeedback } = useCopyFeedback<"self-ip">();
 
   const running = status?.backendState === "Running";
   const needsLogin =
@@ -213,7 +213,7 @@ export function TrayHeroHeader({
             </div>
             {selfIp ? (
               <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                <Code className="px-1.5 py-0 text-[11.5px]">{selfIp}</Code>
+                <InlineCode className="px-1.5 py-0 text-[11.5px]">{selfIp}</InlineCode>
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button
@@ -221,7 +221,7 @@ export function TrayHeroHeader({
                       size="icon-xs"
                       className="size-5"
                       onClick={() =>
-                        void copyText("self-ip", selfIp, "已复制本机虚拟 IP")
+                        void copyWithFeedback(selfIp, "self-ip", "已复制本机虚拟 IP")
                       }
                       aria-label="复制本机虚拟 IP"
                     >

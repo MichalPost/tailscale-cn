@@ -170,7 +170,9 @@ export function OverviewPage({
                 组网服务已就绪 · 尚未连接上线
               </p>
               <p className="text-muted-foreground">
-                组网服务已正常运行，点击右侧「立即连接」恢复组网；若是首次使用请点击「浏览器登录」。
+                {!status?.prefs.loggedOut && status?.account.loginName
+                  ? `已登录账号 ${status.account.loginName}，点击右侧「立即连接」恢复组网。`
+                  : "组网服务已正常运行，点击右侧「立即连接」恢复组网；若是首次使用请点击「浏览器登录」。"}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">

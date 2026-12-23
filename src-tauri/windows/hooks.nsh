@@ -19,6 +19,9 @@
   nsExec::ExecToLog '"$INSTDIR\kernel\tailscaled.exe" install-system-daemon'
   Pop $0
   DetailPrint "install-system-daemon exit=$0"
+  nsExec::ExecToLog 'sc config Tailscale binPath= "\"$INSTDIR\kernel\tailscaled.exe\"" start= auto'
+  Pop $0
+  DetailPrint "sc config binPath exit=$0"
 
   ; Ensure service startup type is auto (prevents error 1058 if previously disabled).
   nsExec::ExecToLog 'sc config Tailscale start= auto'

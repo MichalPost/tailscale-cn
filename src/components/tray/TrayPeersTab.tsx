@@ -76,7 +76,7 @@ export function TrayPeersTab({
   onOpenPage,
 }: TrayPeersTabProps) {
   const [query, setQuery] = useState("");
-  const { copiedKey, copyText } = useCopyFeedback();
+  const { copiedKey, copyWithFeedback } = useCopyFeedback<string>();
 
   const filtered = useMemo(() => {
     const onlinePeers = peers.filter((p) => p.online);
@@ -232,7 +232,7 @@ export function TrayPeersTab({
                             variant="ghost"
                             size="icon-xs"
                             onClick={() =>
-                              void copyText(`peer-${peer.id}`, ip, `已复制 ${name} 地址`)
+                              void copyWithFeedback(ip, `peer-${peer.id}`, `已复制 ${name} 地址`)
                             }
                             aria-label="复制节点 IP"
                           >

@@ -2,7 +2,7 @@
 
 use crate::tailscale::cli::{
     cli_program, daemon_program, hidden_std_command, invalidate_probe_cache, kernel_dir, probe,
-    run_cli_async,
+    run_cli_async, run_cli_timeout,
 };
 use crate::tailscale::localapi;
 use crate::tailscale::status::invalidate_status_cache;
@@ -82,30 +82,13 @@ fn query_windows_service_meta() -> CachedServiceMeta {
 
     #[cfg(windows)]
     let meta = {
-        let sc_out = hidden_std_command("sc")
-            .args(["qc", "Tailscale"])
-            .output()
-            .ok()
-            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
-            .unwrap_or_default();
+        let sc_out = hidden_std_command("sc").args(["qc", "Tailscale"]).output().ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
         let service_image = extract_binary_path_from_sc_qc(&sc_out).unwrap_or_default();
-
         let fw_out = hidden_std_command("netsh")
-            .args([
-                "advfirewall",
-                "firewall",
-                "show",
-                "rule",
-                "name=TailCN WireGuard UDP 41641",
-            ])
-            .output()
-            .ok();
-        let firewall_ready = fw_out.map(|o| o.status.success()).unwrap_or(false);
-
-        CachedServiceMeta {
-            service_image,
-            firewall_ready,
-        }
+            .args(["advfirewall", "firewall", "show", "rule", "name=TailCN WireGuard UDP 41641"])
+            .output().ok();
+        CachedServiceMeta { service_image, firewall_ready: fw_out.map(|o| o.status.success()).unwrap_or(false) }
     };
 
     if let Ok(mut guard) = SERVICE_META_CACHE.lock() {
@@ -162,43 +145,21 @@ pub async fn kernel_info() -> KernelInfo {
     let bundled = daemon.is_some()
         || (cli.is_absolute() && cli.metadata().map(|m| m.len() > 64).unwrap_or(false));
     let version_file = kernel_dir()
-        .map(|d| d.join("VERSION.txt"))
-        .filter(|p| p.is_file())
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-
-    let (cli_res, reachable, meta) = tokio::join!(
-        probe(),
-        daemon_reachable(),
-        tokio::task::spawn_blocking(query_windows_service_meta)
-    );
+        .map(|d| d.join("VERSION.txt")).filter(|p| p.is_file())
+        .and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default().trim().to_string();
+    let (cli_res, reachable, meta) = tokio::join!(probe(), daemon_reachable(), tokio::task::spawn_blocking(query_windows_service_meta));
     let meta = meta.unwrap_or_default();
-    let service_ours =
-        service_uses_bundled_daemon_with_image(&meta.service_image).unwrap_or(!cfg!(windows));
+    let service_ours = service_uses_bundled_daemon_with_image(&meta.service_image).unwrap_or(!cfg!(windows));
     let ready = reachable.is_ok();
-
     let detail = match &reachable {
-        Ok(state) => {
-            if cfg!(windows) && !meta.service_image.is_empty() && !service_ours {
-                format!(
-                    "服务在响应（{state}），但当前指向外部安装：{}。点击「启动服务」可一键切换至 TailCN 内嵌内核并自动放行直连防火墙。",
-                    meta.service_image
-                )
-            } else if state == "NoState" {
-                "组网服务已就绪（未连接）。请打开「连接」开关或点击「浏览器登录」上线。".into()
-            } else {
-                format!("组网服务运行正常 · 状态 {state}")
-            }
-        }
-        Err(e) => {
-            if cli_res.is_ok() {
-                e.clone()
-            } else {
-                format!("未检测到可用组网内核。{e}")
-            }
-        }
+        Ok(state) if cfg!(windows) && !meta.service_image.is_empty() && !service_ours => format!(
+            "服务在响应（{state}），但当前指向外部安装：{}。点击「启动服务」可一键切换至 TailCN 内嵌内核并自动放行直连防火墙。",
+            meta.service_image
+        ),
+        Ok(state) if state == "NoState" => "组网服务已就绪（未连接）。请打开「连接」开关或点击「浏览器登录」上线。".into(),
+        Ok(state) => format!("组网服务运行正常 · 状态 {state}"),
+        Err(e) if cli_res.is_ok() => e.clone(),
+        Err(e) => format!("未检测到可用组网内核。{e}"),
     };
 
     KernelInfo {
@@ -219,18 +180,26 @@ pub async fn kernel_info() -> KernelInfo {
     }
 }
 
-async fn wait_daemon_reachable(attempts: u32) -> Result<String, String> {
-    let mut last = "组网服务未响应".to_string();
-    for i in 0..attempts {
-        match daemon_reachable().await {
-            Ok(s) => return Ok(s),
-            Err(e) => last = e,
+async fn wait_daemon_reachable(timeout: Duration) -> Result<String, String> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Ok(v) = localapi::get_json("/localapi/v0/status").await {
+            let state = str_field(&v, "BackendState");
+            return Ok(if state.is_empty() { "Unknown".into() } else { state });
         }
-        if i + 1 < attempts {
-            tokio::time::sleep(Duration::from_millis(450)).await;
+        if Instant::now() >= deadline {
+            break;
         }
+        tokio::time::sleep(Duration::from_millis(300)).await;
     }
-    Err(last)
+    let text = run_cli_timeout(&["status", "--json"], Duration::from_secs(4))
+        .await
+        .map_err(|e| format!("无法连接组网服务（{e}）。请点击「启动服务」注册或拉起系统服务 Tailscale。"))?;
+    let state = serde_json::from_str::<Value>(&text)
+        .ok()
+        .map(|v| str_field(&v, "BackendState"))
+        .unwrap_or_else(|| "Unknown".into());
+    Ok(if state.is_empty() { "Unknown".into() } else { state })
 }
 
 pub async fn wake_kernel() -> Result<String, String> {
@@ -240,15 +209,23 @@ pub async fn wake_kernel() -> Result<String, String> {
     }
     #[cfg(windows)]
     {
-        if daemon_reachable().await.is_ok() {
+        if let Ok(state) = daemon_reachable().await {
+            if state == "NoState" {
+                if let Ok(s) = crate::tailscale::status::get_status().await {
+                    if !s.prefs.logged_out && s.prefs.want_running {
+                        let _ = crate::tailscale::prefs::kick_ipn_nonblocking().await;
+                        invalidate_status_cache();
+                    }
+                }
+            }
             return Ok("组网服务已在运行".into());
         }
         let _ = tokio::task::spawn_blocking(|| {
-            hidden_std_command("net").args(["start", "Tailscale"]).output()
+            hidden_std_command("sc").args(["start", "Tailscale"]).output()
         })
         .await;
         invalidate_kernel_cache();
-        wait_daemon_reachable(8)
+        wait_daemon_reachable(Duration::from_secs(5))
             .await
             .map(|_| "已启动组网服务".into())
     }
@@ -263,67 +240,87 @@ fn is_process_elevated() -> bool {
         .unwrap_or(false)
 }
 
-/// 通用 Windows UAC 提权脚本执行器：使用单调序号防并发脚本名冲突、UTF-8 BOM 支持中文路径，并识别 NativeErrorCode=1223 多语言取消状态。
+#[cfg(windows)]
+fn read_tail_utf8(path: &std::path::Path, max_chars: usize) -> String {
+    let Ok(raw) = std::fs::read_to_string(path) else { return String::new() };
+    let trimmed = raw.trim();
+    let count = trimmed.chars().count();
+    if count <= max_chars { trimmed.to_string() } else { trimmed.chars().skip(count - max_chars).collect() }
+}
+
+#[cfg(windows)]
+fn wait_child_with_timeout(mut child: std::process::Child, timeout: Duration, action_label: &str) -> Result<std::process::ExitStatus, String> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("等待管理员权限授权或「{action_label}」超时（{} 秒）。请检查任务栏是否有闪烁的 UAC 授权弹窗后重试。", timeout.as_secs()));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(150)),
+            Err(e) => return Err(format!("监控管理员维护进程失败：{e}")),
+        }
+    }
+}
+
+/// 通用 Windows UAC 提权脚本执行器：单调序号防冲突、UTF-8 BOM、日志回传、75s 超时及 1223 取消识别。
 #[cfg(windows)]
 pub fn run_elevated_powershell_blocking(tag: &str, script_body: &str, action_label: &str) -> Result<(), String> {
+    use std::io::Read;
+    use std::process::Stdio;
     let seq = ELEVATE_SEQ.fetch_add(1, Ordering::Relaxed);
-    let temp_ps1 = std::env::temp_dir().join(format!(
-        "tailcn-elev-{}-{tag}-{seq}.ps1",
-        std::process::id()
-    ));
-    let mut bom_bytes = vec![0xEF, 0xBB, 0xBF];
-    bom_bytes.extend_from_slice(script_body.as_bytes());
-    std::fs::write(&temp_ps1, bom_bytes)
-        .map_err(|e| format!("写入管理员维护脚本失败：{e}"))?;
+    let pid = std::process::id();
+    let temp_ps1 = std::env::temp_dir().join(format!("tailcn-elev-{pid}-{tag}-{seq}.ps1"));
+    let temp_log = std::env::temp_dir().join(format!("tailcn-elev-{pid}-{tag}-{seq}.log"));
+    let log_ps = temp_log.display().to_string().replace('\'', "''");
+    let mut bom = vec![0xEF, 0xBB, 0xBF];
+    bom.extend_from_slice(format!("$script:TailcnLog = '{log_ps}'\r\n{script_body}").as_bytes());
+    std::fs::write(&temp_ps1, bom).map_err(|e| format!("写入管理员维护脚本失败：{e}"))?;
 
     let ps1_str = temp_ps1.display().to_string().replace('\'', "''");
-    let res = if is_process_elevated() {
-        hidden_std_command("powershell")
-            .args([
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                &temp_ps1.display().to_string(),
-            ])
-            .output()
+    let mut cmd = hidden_std_command("powershell");
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    if is_process_elevated() {
+        cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", &temp_ps1.display().to_string()]);
     } else {
         let launcher = format!(
-            "try {{\r\n\
-               $p = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File','{ps1_str}') -Verb RunAs -WindowStyle Hidden -Wait -PassThru\r\n\
-               if ($null -eq $p) {{ exit 1223 }}\r\n\
-               exit $p.ExitCode\r\n\
-             }} catch {{\r\n\
-               if ($_.Exception.InnerException -and $_.Exception.InnerException.NativeErrorCode -eq 1223) {{ exit 1223 }}\r\n\
-               if ($_.Exception.NativeErrorCode -eq 1223 -or $_.Exception.Message -match 'canceled|取消|1223') {{ exit 1223 }}\r\n\
-               Write-Error $_\r\n\
-               exit 1\r\n\
-             }}"
+            "try {{ $p = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File','\"{ps1_str}\"') -Verb RunAs -WindowStyle Hidden -Wait -PassThru; if ($null -eq $p) {{ exit 1223 }}; exit $p.ExitCode }} catch {{ if ($_.Exception.InnerException -and $_.Exception.InnerException.NativeErrorCode -eq 1223) {{ exit 1223 }}; if ($_.Exception.NativeErrorCode -eq 1223 -or $_.Exception.Message -match 'canceled|取消|1223') {{ exit 1223 }}; Write-Error $_; exit 1 }}"
         );
-        hidden_std_command("powershell")
-            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &launcher])
-            .output()
-    };
+        cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &launcher]);
+    }
 
+    let mut child = cmd.spawn().map_err(|e| {
+        let _ = std::fs::remove_file(&temp_ps1);
+        let _ = std::fs::remove_file(&temp_log);
+        format!("无法启动管理员维护进程：{e}")
+    })?;
+    let mut stderr_pipe = child.stderr.take();
+    let status = match wait_child_with_timeout(child, Duration::from_secs(75), action_label) {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = std::fs::remove_file(&temp_ps1);
+            let _ = std::fs::remove_file(&temp_log);
+            return Err(e);
+        }
+    };
+    let mut stderr_text = String::new();
+    if let Some(mut se) = stderr_pipe.take() {
+        let _ = se.read_to_string(&mut stderr_text);
+    }
+    let log_tail = read_tail_utf8(&temp_log, 600);
     let _ = std::fs::remove_file(&temp_ps1);
-    let out = res.map_err(|e| format!("无法启动管理员维护进程：{e}"))?;
-    if !out.status.success() {
-        if out.status.code() == Some(1223) {
+    let _ = std::fs::remove_file(&temp_log);
+    if !status.success() {
+        if status.code() == Some(1223) {
             return Err(format!("已取消管理员权限授权（UAC），「{action_label}」未变更。"));
         }
-        let detail = format!(
-            "{} {}",
-            String::from_utf8_lossy(&out.stdout).trim(),
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
+        let detail = if !log_tail.is_empty() { log_tail } else { stderr_text.trim().to_string() };
         return Err(format!(
             "{action_label}失败（退出码 {:?}）。请确认在弹出的 UAC 窗口点击「是」。{}",
-            out.status.code(),
-            if detail.trim().is_empty() {
-                String::new()
-            } else {
-                format!("\n详情：{}", detail.trim())
-            }
+            status.code(),
+            if detail.is_empty() { String::new() } else { format!("\n详情：{detail}") }
         ));
     }
     Ok(())
@@ -334,48 +331,54 @@ fn run_service_ops_blocking(install_and_start: bool) -> Result<String, String> {
     let daemon = daemon_program().ok_or_else(|| {
         "安装包内未找到组网服务文件（kernel\\tailscaled.exe）。请使用完整安装包重装 TailCN。".to_string()
     })?;
-    let kdir = daemon
-        .parent()
-        .ok_or_else(|| "无法解析内核目录".to_string())?;
+    let kdir = daemon.parent().ok_or_else(|| "无法解析内核目录".to_string())?;
     let wintun = kdir.join("wintun.dll");
     if !wintun.is_file() {
-        return Err(format!(
-            "缺少虚拟网卡驱动 {}，请使用完整安装包重装。",
-            wintun.display()
-        ));
+        return Err(format!("缺少虚拟网卡驱动 {}，请使用完整安装包重装。", wintun.display()));
     }
-
     let daemon_ps = daemon.display().to_string().replace('\'', "''");
     let dir_ps = kdir.display().to_string().replace('\'', "''");
-
+    let helper = concat!(
+        "$ErrorActionPreference = 'Continue'\r\n",
+        "function Write-Log([string]$msg) { if ($script:TailcnLog) { Add-Content -LiteralPath $script:TailcnLog -Value $msg -Encoding UTF8 -ErrorAction SilentlyContinue } }\r\n",
+        "function Invoke-Sc([string]$argLine) {\r\n",
+        "  $psi = New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName = 'sc.exe'; $psi.Arguments = $argLine; $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true\r\n",
+        "  $p = [System.Diagnostics.Process]::Start($psi); $ot = $p.StandardOutput.ReadToEndAsync(); $et = $p.StandardError.ReadToEndAsync()\r\n",
+        "  if (-not $p.WaitForExit(15000)) { try { $p.Kill() } catch {}; return @{ Code = 1460; Out = 'sc.exe timeout' } }\r\n",
+        "  return @{ Code = $p.ExitCode; Out = (($ot.Result + ' ' + $et.Result).Trim()) }\r\n",
+        "}\r\n"
+    );
     let script_body = if install_and_start {
         format!(
-            "$ErrorActionPreference = 'Continue'\r\n\
-             $daemonExe = '{daemon_ps}'\r\n\
-             Set-Location -LiteralPath '{dir_ps}'\r\n\
+            "{helper}$daemonExe = '{daemon_ps}'; Set-Location -LiteralPath '{dir_ps}'\r\n\
              New-Item -ItemType Directory -Force -Path \"$env:ProgramData\\Tailscale\\Logs\" | Out-Null\r\n\
-             sc.exe config Tailscale start= auto | Out-Null\r\n\
-             net.exe stop Tailscale 2>$null | Out-Null\r\n\
-             for ($i = 0; $i -lt 16; $i++) {{\r\n\
-               $q = sc.exe query Tailscale | Out-String\r\n\
-               if ($q -match 'STOPPED' -or $q -match '1060') {{ break }}\r\n\
-               Start-Sleep -Milliseconds 350\r\n\
+             if ((Invoke-Sc 'query Tailscale').Code -ne 1060) {{\r\n\
+               $st = Invoke-Sc 'stop Tailscale'; Write-Log (\"stop=$($st.Code) $($st.Out)\"); $stopped = $false\r\n\
+               for ($i = 0; $i -lt 35; $i++) {{ $q = Invoke-Sc 'query Tailscale'; if ($q.Code -eq 1060 -or $q.Out -match 'STOPPED') {{ $stopped = $true; break }}; Start-Sleep -Milliseconds 300 }}\r\n\
+               if (-not $stopped) {{ Stop-Service -Name Tailscale -Force -ErrorAction SilentlyContinue; for ($i = 0; $i -lt 10; $i++) {{ $q = Invoke-Sc 'query Tailscale'; if ($q.Code -eq 1060 -or $q.Out -match 'STOPPED') {{ break }}; Start-Sleep -Milliseconds 300 }} }}\r\n\
              }}\r\n\
-             & $daemonExe install-system-daemon\r\n\
-             sc.exe config Tailscale start= auto | Out-Null\r\n\
+             if ((Invoke-Sc 'query Tailscale').Code -eq 1060) {{\r\n\
+               $inst = & $daemonExe install-system-daemon 2>&1 | Out-String; Write-Log (\"install=$LASTEXITCODE $inst\")\r\n\
+               if ((Invoke-Sc 'query Tailscale').Code -eq 1060) {{ $cr = Invoke-Sc ('create Tailscale binPath= \"\\\"' + $daemonExe + '\\\"\" start= auto DisplayName= \"Tailscale\" depend= Dnscache/iphlpsvc/netprofm/WinHttpAutoProxySvc'); Write-Log (\"create=$($cr.Code) $($cr.Out)\"); if ($cr.Code -ne 0) {{ exit $cr.Code }} }}\r\n\
+             }} else {{\r\n\
+               $cfg = Invoke-Sc ('config Tailscale binPath= \"\\\"' + $daemonExe + '\\\"\" start= auto depend= Dnscache/iphlpsvc/netprofm/WinHttpAutoProxySvc'); Write-Log (\"config=$($cfg.Code) $($cfg.Out)\"); if ($cfg.Code -ne 0) {{ exit $cfg.Code }}\r\n\
+             }}\r\n\
              netsh.exe advfirewall firewall delete rule name=\"TailCN tailscaled (In)\" | Out-Null\r\n\
              netsh.exe advfirewall firewall add rule name=\"TailCN tailscaled (In)\" dir=in action=allow program=$daemonExe enable=yes profile=any | Out-Null\r\n\
              netsh.exe advfirewall firewall delete rule name=\"TailCN WireGuard UDP 41641\" | Out-Null\r\n\
              netsh.exe advfirewall firewall add rule name=\"TailCN WireGuard UDP 41641\" dir=in action=allow protocol=UDP localport=41641 enable=yes profile=any | Out-Null\r\n\
-             net.exe start Tailscale\r\n\
-             if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 2) {{ exit $LASTEXITCODE }}\r\n\
-             exit 0\r\n"
+             $sr = Invoke-Sc 'start Tailscale'; Write-Log (\"start=$($sr.Code) $($sr.Out)\")\r\n\
+             if ($sr.Code -ne 0 -and $sr.Code -ne 1056) {{ exit $sr.Code }}\r\n\
+             for ($i = 0; $i -lt 40; $i++) {{ $qr = Invoke-Sc 'query Tailscale'; if ($qr.Out -match 'RUNNING') {{ exit 0 }}; if ($i -gt 3 -and $qr.Out -match 'STOPPED') {{ Write-Log (\"stopped_after_start=$($qr.Out)\"); exit 1 }}; Start-Sleep -Milliseconds 300 }}\r\n\
+             Write-Log 'Service did not reach RUNNING within 12s'; exit 1\r\n"
         )
     } else {
-        "net.exe stop Tailscale\r\nif ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 2) { exit $LASTEXITCODE }\r\nexit 0\r\n"
-            .to_string()
+        format!(
+            "{helper}$st = Invoke-Sc 'stop Tailscale'; Write-Log (\"stop=$($st.Code) $($st.Out)\")\r\n\
+             if ($st.Code -ne 0 -and $st.Code -ne 1062 -and $st.Code -ne 1060) {{ exit $st.Code }}\r\n\
+             for ($i = 0; $i -lt 30; $i++) {{ $q = Invoke-Sc 'query Tailscale'; if ($q.Code -eq 1060 -or $q.Out -match 'STOPPED') {{ exit 0 }}; Start-Sleep -Milliseconds 300 }}\r\nexit 0\r\n"
+        )
     };
-
     run_elevated_powershell_blocking(
         if install_and_start { "svc-start" } else { "svc-stop" },
         &script_body,
@@ -392,6 +395,7 @@ pub async fn ensure_kernel() -> Result<String, String> {
     }
     #[cfg(windows)]
     {
+        invalidate_kernel_cache();
         let meta = tokio::task::spawn_blocking(query_windows_service_meta)
             .await
             .unwrap_or_default();
@@ -406,8 +410,23 @@ pub async fn ensure_kernel() -> Result<String, String> {
             .await
             .map_err(|e| e.to_string())??;
         invalidate_kernel_cache();
-        let state = wait_daemon_reachable(16).await?;
-        let _ = crate::tailscale::prefs::kick_ipn_nonblocking().await;
+        let after = tokio::task::spawn_blocking(query_windows_service_meta)
+            .await
+            .unwrap_or_default();
+        if service_uses_bundled_daemon_with_image(&after.service_image) != Some(true) {
+            return Err(format!(
+                "服务映像切换未生效，当前仍指向：{}。请检查是否有安全软件拦截服务配置修改。",
+                after.service_image
+            ));
+        }
+        let state = wait_daemon_reachable(Duration::from_secs(12)).await?;
+        if state == "NoState" {
+            if let Ok(s) = crate::tailscale::status::get_status().await {
+                if !s.prefs.logged_out && s.prefs.want_running {
+                    let _ = crate::tailscale::prefs::kick_ipn_nonblocking().await;
+                }
+            }
+        }
         invalidate_status_cache();
         Ok(format!("{detail}（当前状态：{state}）"))
     }

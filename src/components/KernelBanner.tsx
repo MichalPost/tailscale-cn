@@ -9,7 +9,15 @@ export function needsKernelHelp(
   kernel: KernelInfo | null,
 ): boolean {
   if (kernel != null && !kernel.ready) return true;
-  if (kernel != null && kernel.serviceImage && !kernel.serviceOurs) return true;
+  if (
+    kernel != null &&
+    kernel.bundled &&
+    kernel.daemonPath &&
+    kernel.serviceImage &&
+    !kernel.serviceOurs
+  ) {
+    return true;
+  }
   if (kernel != null && kernel.firewallReady === false) return true;
   return !status;
 }
@@ -30,6 +38,8 @@ export function KernelBanner({
   const needsAction = needsKernelHelp(status, kernel);
   const externalService = !!(
     kernel?.ready &&
+    kernel.bundled &&
+    kernel.daemonPath &&
     kernel.serviceImage &&
     !kernel.serviceOurs
   );

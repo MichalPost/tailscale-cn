@@ -235,10 +235,14 @@ fn exchange_blocking_bytes(
     {
         let mut last_err = String::from("无法打开 Tailscale 命名管道");
         let mut pipe_opt = None;
-        for _ in 0..4 {
+        for _ in 0..6 {
+            use std::os::windows::fs::OpenOptionsExt;
+            const SECURITY_SQOS_PRESENT: u32 = 0x0010_0000;
+            const SECURITY_IDENTIFICATION: u32 = 0x0001_0000;
             match std::fs::OpenOptions::new()
                 .read(true)
                 .write(true)
+                .security_qos_flags(SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION)
                 .open(WIN_PIPE_PATH)
             {
                 Ok(f) => {
@@ -248,7 +252,7 @@ fn exchange_blocking_bytes(
                 Err(e) => {
                     last_err = e.to_string();
                     if e.raw_os_error() == Some(231) {
-                        std::thread::sleep(Duration::from_millis(15));
+                        std::thread::sleep(Duration::from_millis(20));
                         continue;
                     }
                     break;
@@ -353,5 +357,36 @@ mod tests {
         let resp = read_http_stream_bytes("DELETE", &mut cur).ok();
         assert_eq!(resp.as_ref().map(|r| r.status), Some(204));
         assert_eq!(resp.as_ref().map(|r| r.body.len()), Some(0));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn live_windows_localapi_smoke_if_pipe_exists() {
+        if !std::path::Path::new(WIN_PIPE_PATH).exists() {
+            return;
+        }
+        let raw = get_json("/localapi/v0/status")
+            .await
+            .expect("LocalAPI /localapi/v0/status should succeed without 401");
+        assert!(raw.get("BackendState").is_some(), "missing BackendState");
+        let st = crate::tailscale::status::get_status()
+            .await
+            .expect("get_status should succeed via LocalAPI");
+        assert_eq!(st.source, "localapi");
+        if st.backend_state == "NoState" && !st.prefs.logged_out {
+            let prof = get_json("/localapi/v0/profiles/current").await.ok();
+            let has_prof_user = prof
+                .as_ref()
+                .and_then(|p| p.pointer("/UserProfile/LoginName"))
+                .and_then(Value::as_str)
+                .map(|s| !s.is_empty())
+                .unwrap_or(false);
+            if has_prof_user {
+                assert!(
+                    !st.account.login_name.is_empty(),
+                    "account.login_name should hydrate when NoState and logged in"
+                );
+            }
+        }
     }
 }
