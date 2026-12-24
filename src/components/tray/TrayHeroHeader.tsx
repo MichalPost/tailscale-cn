@@ -3,6 +3,7 @@ import {
   ArrowUp,
   Check,
   Copy,
+  ExternalLink,
   Loader2,
   LogIn,
   Maximize2,
@@ -22,6 +23,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { safeOpenUrl } from "@/lib/desktop";
 import type { PageId } from "@/lib/pages";
 import type { StatusView } from "@/lib/tailscaleTypes";
 import { formatRateBps, type TelemetrySnapshot } from "@/lib/telemetry";
@@ -33,6 +35,7 @@ interface TrayHeroHeaderProps {
   telemetry: TelemetrySnapshot;
   busyKey: string | null;
   punchFeedback: string | null;
+  authUrl?: string;
   onToggleRunning: (want: boolean) => void;
   onWakeService: () => void;
   onLogin: () => void;
@@ -46,6 +49,7 @@ export function TrayHeroHeader({
   telemetry,
   busyKey,
   punchFeedback,
+  authUrl = "",
   onToggleRunning,
   onWakeService,
   onLogin,
@@ -54,7 +58,7 @@ export function TrayHeroHeader({
   onOpenPage,
 }: TrayHeroHeaderProps) {
   const { resolvedTheme, setTheme } = useTheme();
-  const { copiedKey, copyWithFeedback } = useCopyFeedback<"self-ip">();
+  const { copiedKey, copyWithFeedback } = useCopyFeedback<"self-ip" | "auth-url">();
 
   const running = status?.backendState === "Running";
   const needsLogin =
@@ -365,10 +369,42 @@ export function TrayHeroHeader({
                 <div className="w-full bg-emerald-500/45" />
               )}
             </div>
+          </div>
+        )}
 
+        {(punchFeedback || (authUrl && !running)) && (
+          <div className="mt-2 space-y-1.5 border-t border-border/60 pt-2">
             {punchFeedback && (
-              <div className="truncate text-[11px] leading-snug font-medium text-primary">
+              <div className="text-[11px] leading-snug font-medium text-primary break-words">
                 {punchFeedback}
+              </div>
+            )}
+            {authUrl && !running && (
+              <div className="flex items-center gap-1.5">
+                <Button
+                  variant="outline"
+                  size="xs"
+                  className="h-6 gap-1 px-2 text-[11px]"
+                  onClick={() => void safeOpenUrl(authUrl)}
+                >
+                  <ExternalLink className="size-3" />
+                  打开授权页
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  className="h-6 gap-1 px-2 text-[11px]"
+                  onClick={() =>
+                    void copyWithFeedback(authUrl, "auth-url", "已复制登录链接")
+                  }
+                >
+                  {copiedKey === "auth-url" ? (
+                    <Check className="size-3 text-emerald-500" />
+                  ) : (
+                    <Copy className="size-3" />
+                  )}
+                  {copiedKey === "auth-url" ? "已复制" : "复制链接"}
+                </Button>
               </div>
             )}
           </div>

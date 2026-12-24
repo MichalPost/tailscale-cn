@@ -6,8 +6,8 @@ pub use cloud::*;
 pub use system::*;
 
 use crate::tailscale::{
-    self, DriveShareView, IpForwardHint, KernelInfo, LockGuide, PingResultView, ProfileView,
-    ServeStatusView, StatusView, WaitingFileView,
+    self, DriveShareView, IpForwardHint, KernelInfo, LockGuide, LoginResultView, PingResultView,
+    ProfileView, ServeStatusView, StatusView, WaitingFileView,
 };
 use tauri::AppHandle;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
@@ -56,32 +56,88 @@ pub async fn ts_ping_detailed(target: String) -> Result<PingResultView, String> 
     tailscale::ping_peer_detailed(&target).await
 }
 
-#[tauri::command]
-pub async fn ts_login(login_server: Option<String>) -> Result<String, String> {
-    let out = tailscale::login(login_server).await?;
-    if out.starts_with("http://") || out.starts_with("https://") {
-        if let Err(e) = tauri_plugin_opener::open_url(&out, None::<&str>) {
-            return Err(format!(
-                "已生成登录链接，但无法自动唤起默认浏览器（{e}）。请在账号页手动复制验证链接打开。"
-            ));
-        }
-        return Ok("已在系统浏览器打开身份验证页，完成登录后本机将自动加入组网。".into());
+pub fn open_browser_url(url: &str) -> Result<(), String> {
+    let clean = url.trim();
+    if !(clean.starts_with("http://") || clean.starts_with("https://")) {
+        return Err("仅允许打开 http:// 或 https:// 网页链接".into());
     }
-    Ok(out)
+    if clean.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("链接包含非法空白或控制字符".into());
+    }
+    #[cfg(windows)]
+    {
+        if crate::tailscale::cli::hidden_std_command("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", clean])
+            .spawn()
+            .is_ok()
+        {
+            return Ok(());
+        }
+    }
+    tauri_plugin_opener::open_url(clean, None::<&str>).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub async fn ts_force_reauth(login_server: Option<String>) -> Result<String, String> {
+pub fn ts_open_url(url: String) -> Result<(), String> {
+    open_browser_url(&url)
+}
+
+#[tauri::command]
+pub async fn ts_login(login_server: Option<String>) -> Result<LoginResultView, String> {
+    let out = tailscale::login(login_server).await?;
+    if out.starts_with("http://") || out.starts_with("https://") {
+        return match open_browser_url(&out) {
+            Ok(()) => Ok(LoginResultView {
+                message: "已在系统浏览器打开身份验证页，完成登录后本机将自动加入组网。".into(),
+                auth_url: out,
+                browser_opened: true,
+                already_logged_in: false,
+            }),
+            Err(e) => Ok(LoginResultView {
+                message: format!(
+                    "已生成登录链接，但自动唤起浏览器失败（{e}）。请点击下方按钮打开或复制链接。"
+                ),
+                auth_url: out,
+                browser_opened: false,
+                already_logged_in: false,
+            }),
+        };
+    }
+    Ok(LoginResultView {
+        already_logged_in: out.starts_with("已登录"),
+        message: out,
+        auth_url: String::new(),
+        browser_opened: false,
+    })
+}
+
+#[tauri::command]
+pub async fn ts_force_reauth(login_server: Option<String>) -> Result<LoginResultView, String> {
     let out = tailscale::force_reauth(login_server).await?;
     if out.starts_with("http://") || out.starts_with("https://") {
-        if let Err(e) = tauri_plugin_opener::open_url(&out, None::<&str>) {
-            return Err(format!(
-                "已生成重新验证链接，但打开默认浏览器失败（{e}）。请在账号页复制验证链接。"
-            ));
-        }
-        return Ok("已在系统浏览器打开重新验证页面。".into());
+        return match open_browser_url(&out) {
+            Ok(()) => Ok(LoginResultView {
+                message: "已在系统浏览器打开重新验证页面，完成后本机将自动更新会话。".into(),
+                auth_url: out,
+                browser_opened: true,
+                already_logged_in: false,
+            }),
+            Err(e) => Ok(LoginResultView {
+                message: format!(
+                    "已生成重新验证链接，但自动唤起浏览器失败（{e}）。请点击下方按钮打开或复制链接。"
+                ),
+                auth_url: out,
+                browser_opened: false,
+                already_logged_in: false,
+            }),
+        };
     }
-    Ok(out)
+    Ok(LoginResultView {
+        already_logged_in: out.starts_with("已登录"),
+        message: out,
+        auth_url: String::new(),
+        browser_opened: false,
+    })
 }
 
 #[tauri::command]

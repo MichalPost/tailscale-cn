@@ -54,6 +54,9 @@ export default function App() {
     waitingFilesCount,
     manualRefreshing,
     pendingAction,
+    initialized,
+    pendingAuthUrl,
+    setPendingAuthUrl,
     actionBusy,
     error,
     errorTitle,
@@ -139,13 +142,32 @@ export default function App() {
     });
   }, [cancelLoginWatch, runAction]);
 
+  const handleFixClashBypass = useCallback(() => {
+    void runAction("fix-clash", () => tsApi.fixClashBypass(), {
+      label: "修复 Clash 绕过",
+    });
+  }, [runAction]);
+
   const handleReauth = useCallback(
     (srv?: string) => {
-      void runAction("auth-reauth", () => tsApi.forceReauth(srv), {
-        label: "重新验证身份",
-      });
+      toast.message("正在发起重新验证请求…");
+      void (async () => {
+        const res = await runAction("auth-reauth", () => tsApi.forceReauth(srv), {
+          label: "重新验证身份",
+        });
+        if (!res) return;
+        if (res.authUrl) setPendingAuthUrl(res.authUrl);
+        if (res.alreadyLoggedIn) {
+          setPendingAuthUrl("");
+          toast.success(res.message);
+        } else if (res.browserOpened) {
+          toast.success(res.message);
+        } else {
+          toast.warning(res.message);
+        }
+      })();
     },
-    [runAction],
+    [runAction, setPendingAuthUrl],
   );
 
   const handleSetExit = useCallback(
@@ -251,6 +273,7 @@ export default function App() {
   const openCommand = useCallback(() => setCommandOpen(true), []);
 
   const isRunning = status?.backendState === "Running";
+  const effectiveAuthUrl = status?.authUrl || pendingAuthUrl || "";
   const peerOnlineCount = useMemo(
     () => (status?.peers || []).filter((p) => p.online).length,
     [status?.peers],
@@ -309,6 +332,8 @@ export default function App() {
             kernel={kernel}
             status={status}
             onDismiss={dismissError}
+            onFixClash={handleFixClashBypass}
+            fixingClash={pendingAction === "fix-clash"}
           />
         ) : null}
 
@@ -316,6 +341,7 @@ export default function App() {
           status={status}
           kernel={kernel}
           pendingAction={pendingAction}
+          initializing={!initialized}
           onStartKernel={startKernel}
           onStopKernel={stopKernel}
         />
@@ -329,6 +355,8 @@ export default function App() {
           actionBusy={actionBusy}
           manualRefreshing={manualRefreshing}
           pendingAction={pendingAction}
+          initializing={!initialized}
+          authUrl={effectiveAuthUrl}
           deviceFilterPreset={deviceFilterPreset}
           onFilterChange={setDeviceFilterPreset}
           onDrillDevices={drillDevices}

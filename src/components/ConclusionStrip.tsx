@@ -25,6 +25,7 @@ export function ConclusionStrip({
   status,
   refreshing,
   toggling,
+  initializing = false,
   onRefresh,
   onToggle,
   onDrillDevices,
@@ -34,6 +35,7 @@ export function ConclusionStrip({
   status: StatusView | null;
   refreshing: boolean;
   toggling: boolean;
+  initializing?: boolean;
   onRefresh: () => void | Promise<unknown>;
   onToggle: (want: boolean) => void | Promise<unknown>;
   onDrillDevices?: (filter: DeviceDrillFilter) => void;
@@ -42,7 +44,7 @@ export function ConclusionStrip({
 }) {
   const switchId = useId();
   const backend = status?.backendState;
-  const daemonDown = !status;
+  const daemonDown = !initializing && !status;
   const needLogin = backend === "NeedsLogin" || !!status?.prefs.loggedOut;
   const running = backend === "Running";
 
@@ -60,11 +62,13 @@ export function ConclusionStrip({
 
   const stateBadgeVariant = daemonDown
     ? "destructive"
-    : optimisticRunning
-      ? "success"
-      : needLogin || backend === "NoState"
-        ? "warning"
-        : "neutral";
+    : initializing && !status
+      ? "neutral"
+      : optimisticRunning
+        ? "success"
+        : needLogin || backend === "NoState"
+          ? "warning"
+          : "neutral";
 
   return (
     <div className="@container/strip rounded-lg border border-border bg-card px-4 py-3.5 bento-card">
@@ -175,20 +179,24 @@ export function ConclusionStrip({
             <span className="text-muted-foreground/50">·</span>
 
             <Badge variant={stateBadgeVariant}>
-              本机 {backendStateLabel(backend)}
+              {initializing && !status
+                ? "检测中"
+                : `本机 ${backendStateLabel(backend)}`}
             </Badge>
           </div>
 
           <p className="text-xs leading-relaxed text-muted-foreground break-words">
-            {daemonDown
-              ? "组网服务未运行。请先点击上方横幅「启动服务」拉起后台进程，随后即可连接组网。"
-              : needLogin
-                ? "组网服务已就绪，请点击「浏览器登录」完成账号授权上线。"
-                : backend === "NoState"
-                  ? "组网服务已就绪（未连接）。打开右侧「连接」开关即可上线。"
-                  : status
-                    ? `${status.selfHost || "本机"} · ${status.selfDns || "未启用组网 DNS"}${status.selfIps[0] ? ` · ${status.selfIps[0]}` : ""}`
-                    : "正在读取本机组网状态…"}
+            {initializing && !status
+              ? "正在读取本机组网状态…"
+              : daemonDown
+                ? "组网服务未运行。请先点击上方横幅「启动服务」拉起后台进程，随后即可连接组网。"
+                : needLogin
+                  ? "组网服务已就绪，请点击「浏览器登录」完成账号授权上线。"
+                  : backend === "NoState"
+                    ? "组网服务已就绪（未连接）。打开右侧「连接」开关即可上线。"
+                    : status
+                      ? `${status.selfHost || "本机"} · ${status.selfDns || "未启用组网 DNS"}${status.selfIps[0] ? ` · ${status.selfIps[0]}` : ""}`
+                      : "正在读取本机组网状态…"}
           </p>
         </div>
 
@@ -203,7 +211,7 @@ export function ConclusionStrip({
             <Switch
               id={switchId}
               checked={optimisticRunning}
-              disabled={daemonDown || needLogin || toggling || pending}
+              disabled={(initializing && !status) || daemonDown || needLogin || toggling || pending}
               onCheckedChange={(want: boolean) => {
                 startTransition(async () => {
                   setOptimisticRunning(want);

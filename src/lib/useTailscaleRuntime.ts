@@ -54,6 +54,8 @@ export function useTailscaleRuntime(goPage: (next: PageId) => void) {
   const [waitingFilesCount, setWaitingFilesCount] = useState(0);
   const [manualRefreshing, setManualRefreshing] = useState(false);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
+  const [initialized, setInitialized] = useState(false);
+  const [pendingAuthUrl, setPendingAuthUrl] = useState("");
 
   const [error, setError] = useState<string | null>(null);
   const [errorTitle, setErrorTitle] = useState("出错了");
@@ -146,6 +148,9 @@ export function useTailscaleRuntime(goPage: (next: PageId) => void) {
 
           setTelemetry(telemetryBuffer.current.ingest(next));
           void syncDynamicTrayIcon(next);
+          if (next.backendState === "Running" && !next.prefs.loggedOut) {
+            setPendingAuthUrl("");
+          }
 
           if (!derpFetched.current && next.backendState === "Running") {
             derpFetched.current = true;
@@ -249,7 +254,11 @@ export function useTailscaleRuntime(goPage: (next: PageId) => void) {
       }
       await tsApi.wakeKernel().catch(() => null);
       if (!disposed) {
-        await refresh({ silent: !isTauriRuntime(), forceKernel: true });
+        try {
+          await refresh({ silent: !isTauriRuntime(), forceKernel: true });
+        } finally {
+          if (!disposed) setInitialized(true);
+        }
         schedule();
       }
     })();
@@ -343,13 +352,27 @@ export function useTailscaleRuntime(goPage: (next: PageId) => void) {
   const browserLogin = useCallback(
     (loginServer?: string) => {
       const runId = ++loginRunId.current;
+      toast.message("正在向组网服务请求浏览器登录链接…");
       void (async () => {
         const res = await runAction(
           "auth-login",
           () => tsApi.login(loginServer),
           { label: "浏览器登录" },
         );
-        if (res === undefined || runId !== loginRunId.current) return;
+        if (!res || runId !== loginRunId.current) return;
+        if (res.authUrl) {
+          setPendingAuthUrl(res.authUrl);
+        }
+        if (res.alreadyLoggedIn) {
+          setPendingAuthUrl("");
+          toast.success(res.message);
+          return;
+        }
+        if (res.browserOpened) {
+          toast.success(res.message);
+        } else {
+          toast.warning(res.message);
+        }
 
         for (let i = 0; i < 75; i++) {
           await new Promise((r) => setTimeout(r, 2000));
@@ -360,6 +383,7 @@ export function useTailscaleRuntime(goPage: (next: PageId) => void) {
           lastStatusSig.current = structuralStatusSignature(s);
           setStatus(s);
           if (s.backendState === "Running" && !s.prefs.loggedOut) {
+            setPendingAuthUrl("");
             toast.success("登录验证完成，本机已加入组网");
             return;
           }
@@ -371,6 +395,7 @@ export function useTailscaleRuntime(goPage: (next: PageId) => void) {
 
   const cancelLoginWatch = useCallback(() => {
     loginRunId.current += 1;
+    setPendingAuthUrl("");
   }, []);
 
   return {
@@ -381,6 +406,9 @@ export function useTailscaleRuntime(goPage: (next: PageId) => void) {
     waitingFilesCount,
     manualRefreshing,
     pendingAction,
+    initialized,
+    pendingAuthUrl,
+    setPendingAuthUrl,
     actionBusy: pendingAction !== null,
     error,
     errorTitle,

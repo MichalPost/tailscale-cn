@@ -121,6 +121,15 @@ pub struct PathSummary {
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
+pub struct LoginResultView {
+    pub message: String,
+    pub auth_url: String,
+    pub browser_opened: bool,
+    pub already_logged_in: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct StatusView {
     pub backend_state: String,
     pub version: String,

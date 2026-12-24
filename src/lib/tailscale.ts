@@ -14,6 +14,7 @@ import type {
   KernelInfo,
   LocalPortInfo,
   LockGuide,
+  LoginResultView,
   NetcheckReportView,
   PathStatView,
   PingResultView,
@@ -61,11 +62,12 @@ export const tsApi = {
   pingDetailed: (target: string) =>
     invokeTs<PingResultView>("ts_ping_detailed", { target }),
   login: (loginServer?: string) =>
-    invokeTs<string>("ts_login", { loginServer: loginServer?.trim() || null }),
+    invokeTs<LoginResultView>("ts_login", { loginServer: loginServer?.trim() || null }),
   forceReauth: (loginServer?: string) =>
-    invokeTs<string>("ts_force_reauth", {
+    invokeTs<LoginResultView>("ts_force_reauth", {
       loginServer: loginServer?.trim() || null,
     }),
+  openUrl: (url: string) => invokeTs<void>("ts_open_url", { url }),
   logout: () => invokeTs<string>("ts_logout"),
   version: () => invokeTs<string>("ts_version"),
   netcheck: () => invokeTs<string>("ts_netcheck"),

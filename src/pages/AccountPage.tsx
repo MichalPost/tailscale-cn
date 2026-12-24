@@ -51,6 +51,7 @@ export function AccountPage({
   status,
   busy,
   pendingAction,
+  authUrl = "",
   onLogin,
   onLogout,
   onReauth,
@@ -60,12 +61,14 @@ export function AccountPage({
   status: StatusView | null;
   busy: boolean;
   pendingAction?: string | null;
+  authUrl?: string;
   onLogin: (loginServer?: string) => void;
   onLogout: () => void;
   onReauth: (loginServer?: string) => void;
   onOpenAdmin: () => void;
   onOpenCloud: () => void;
 }) {
+  const effectiveAuthUrl = authUrl || status?.authUrl || "";
   const currentControl = status?.prefs.controlUrl?.trim() || "";
   const isCustomControl =
     Boolean(currentControl) && currentControl !== OFFICIAL_CONTROL;
@@ -137,7 +140,7 @@ export function AccountPage({
         description="管理本机关联的组网身份与节点密钥有效期，支持直连 Tailscale 官方控制面或一键预检连通自建 Headscale 控制服务器。"
       />
 
-      {status?.authUrl ? (
+      {effectiveAuthUrl ? (
         <Card accent="primary" className="border-primary/40 bg-accent/35">
           <CardHeader>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -150,13 +153,13 @@ export function AccountPage({
           </CardHeader>
           <CardContent className="space-y-2.5">
             <div className="rounded-md border border-border bg-card px-3 py-2 font-mono text-xs text-muted-foreground break-all">
-              {redactDiagnosticText(status.authUrl)}
+              {redactDiagnosticText(effectiveAuthUrl)}
             </div>
             <div className="flex flex-wrap gap-2">
               <Button
                 size="sm"
                 onClick={() =>
-                  void safeOpenUrl(status.authUrl).catch((e) =>
+                  void safeOpenUrl(effectiveAuthUrl).catch((e) =>
                     toast.error(e instanceof Error ? e.message : String(e)),
                   )
                 }
@@ -168,7 +171,7 @@ export function AccountPage({
                 size="sm"
                 variant="outline"
                 onClick={async () => {
-                  if (await copyText(status.authUrl)) {
+                  if (await copyText(effectiveAuthUrl)) {
                     toast.success("已复制完整登录授权链接");
                   }
                 }}

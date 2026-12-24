@@ -60,6 +60,7 @@ pub fn run() {
             commands::ts_set_exit_node,
             commands::ts_ping,
             commands::ts_ping_detailed,
+            commands::ts_open_url,
             commands::ts_login,
             commands::ts_force_reauth,
             commands::ts_logout,

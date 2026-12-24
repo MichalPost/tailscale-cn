@@ -48,10 +48,11 @@ export function TrayFlyoutApp() {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [busyPeerId, setBusyPeerId] = useState<string | null>(null);
   const [punchFeedback, setPunchFeedback] = useState<string | null>(null);
+  const [loginAuthUrl, setLoginAuthUrl] = useState("");
   const [peerFeedback, setPeerFeedback] = useState<Record<string, string>>({});
   const [confirmQuit, setConfirmQuit] = useState(false);
 
-  const visibleRef = useRef<boolean>(!document.hidden);
+  const visibleRef = useRef<boolean>(!isTauriRuntime() && !document.hidden);
   const telemetryBuf = useRef(new TelemetryRollingBuffer());
 
   const fetchStatus = useCallback(async (showSpinner = false) => {
@@ -62,6 +63,9 @@ export function TrayFlyoutApp() {
       setStatus(next);
       setTelemetry(telemetryBuf.current.ingest(next));
       void syncDynamicTrayIcon(next);
+      if (next.backendState === "Running" && !next.prefs.loggedOut) {
+        setLoginAuthUrl("");
+      }
     } catch {
       setStatus(null);
       void syncDynamicTrayIcon(null);
@@ -91,7 +95,9 @@ export function TrayFlyoutApp() {
 
     const unsubs: Array<() => void> = [];
     void (async () => {
-      await fetchStatus(false);
+      if (visibleRef.current) {
+        await fetchStatus(false);
+      }
       if (!isTauriRuntime() || disposed) return;
 
       const uVis = await listen<boolean>("tray-visibility", (ev) => {
@@ -145,6 +151,23 @@ export function TrayFlyoutApp() {
     },
     [fetchStatus],
   );
+
+  const handleLogin = useCallback(async () => {
+    setBusyKey("login");
+    setPunchFeedback("正在获取登录链接…");
+    try {
+      const res = await ts.login();
+      if (res.authUrl) setLoginAuthUrl(res.authUrl);
+      if (res.alreadyLoggedIn) setLoginAuthUrl("");
+      setPunchFeedback(res.message);
+      await fetchStatus(false);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setPunchFeedback(msg.slice(0, 120));
+    } finally {
+      setBusyKey(null);
+    }
+  }, [fetchStatus]);
 
   const handleOpenPage = useCallback((page?: PageId | null) => {
     if (!isTauriRuntime()) return;
@@ -243,6 +266,7 @@ export function TrayFlyoutApp() {
         telemetry={telemetry}
         busyKey={busyKey}
         punchFeedback={punchFeedback}
+        authUrl={loginAuthUrl || status?.authUrl || ""}
         onToggleRunning={(want) =>
           void runTask("toggle", () => ts.setRunning(want))
         }
@@ -251,7 +275,7 @@ export function TrayFlyoutApp() {
             await ts.ensureKernel();
           })
         }
-        onLogin={() => void runTask("login", () => ts.login())}
+        onLogin={() => void handleLogin()}
         onRefresh={() => void fetchStatus(true)}
         onBatchDirect={() => void handleBatchDirect()}
         onOpenPage={handleOpenPage}

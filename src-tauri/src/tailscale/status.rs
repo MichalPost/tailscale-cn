@@ -1,6 +1,6 @@
 //! 状态读取与路径分类（O(U+P) 用户索引、零 `Value::clone` 借用解析、`sort_by_cached_key` 排序与 `Arc<StatusView>` 内存缓存）。
 
-use crate::tailscale::cli::{daemon_program, run_cli_async};
+use crate::tailscale::cli::{daemon_program, run_cli_async, run_cli_status_json, DEFAULT_CLI_TIMEOUT};
 use crate::tailscale::localapi;
 use crate::tailscale::types::{
     bool_field, str_array_field, str_field, AccountView, CurrentTailnetView, PathSummary,
@@ -402,7 +402,7 @@ pub async fn get_status_arc() -> Result<Arc<StatusView>, String> {
         build_status_view(raw_status, prefs_res.ok(), current_profile, "localapi")
     } else {
         let (st_res, pr_res) = tokio::join!(
-            run_cli_async(&["status", "--json"]),
+            run_cli_status_json(DEFAULT_CLI_TIMEOUT),
             run_cli_async(&["debug", "prefs"])
         );
         let text = st_res?;

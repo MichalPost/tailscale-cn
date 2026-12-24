@@ -47,7 +47,24 @@ fn resolve_binaries(dir: &PathBuf) -> (PathBuf, Option<PathBuf>) {
     (cli, daemon)
 }
 
+/// 剥离 Windows `\\?\` / `\\?\UNC\` 逐字路径前缀（Tauri `resource_dir()` 常带此前缀，会导致 `sc.exe` 与 `netsh` 解析失败）。
+pub fn strip_win_verbatim_prefix(path: PathBuf) -> PathBuf {
+    let raw = path.to_string_lossy();
+    if raw
+        .get(..8)
+        .map(|p| p.eq_ignore_ascii_case(r"\\?\UNC\"))
+        .unwrap_or(false)
+    {
+        return PathBuf::from(format!(r"\\{}", &raw[8..]));
+    }
+    if raw.len() > 4 && raw.starts_with(r"\\?\") {
+        return PathBuf::from(&raw[4..]);
+    }
+    path
+}
+
 pub fn set_kernel_dir(dir: PathBuf) {
+    let dir = strip_win_verbatim_prefix(dir);
     let resolved = resolve_binaries(&dir);
     let _ = KERNEL_DIR.set(dir);
     let _ = RESOLVED_BINS.set(resolved);
@@ -147,6 +164,60 @@ pub async fn run_cli_timeout(args: &[&str], timeout: Duration) -> Result<String,
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
+pub fn extract_valid_status_json(stdout: &str) -> Option<&str> {
+    let trimmed = stdout.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_str(trimmed).ok()?;
+    let state = v.get("BackendState").and_then(serde_json::Value::as_str)?;
+    if state.is_empty() {
+        return None;
+    }
+    Some(trimmed)
+}
+
+pub async fn run_cli_status_json(timeout: Duration) -> Result<String, String> {
+    let program = cli_program();
+    let mut cmd = hidden_tokio_command(&program);
+    cmd.args(["status", "--json"]);
+
+    let out = tokio::time::timeout(timeout, cmd.output())
+        .await
+        .map_err(|_| {
+            format!(
+                "执行 tailscale status --json 超时（>{} 秒）。请确认组网服务正常运行或网络未受阻塞。",
+                timeout.as_secs()
+            )
+        })?
+        .map_err(|e| {
+            format!(
+                "无法执行 {}：{e}。若刚安装，请用管理员权限重装一次，或在顶栏点击「启动」注册组网服务。",
+                program.display()
+            )
+        })?;
+
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    if out.status.success() {
+        return Ok(stdout);
+    }
+    if let Some(valid) = extract_valid_status_json(&stdout) {
+        return Ok(valid.to_string());
+    }
+    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    let stdout_trimmed = stdout.trim();
+    Err(if !err.is_empty() {
+        err
+    } else if !stdout_trimmed.is_empty() {
+        stdout_trimmed.to_string()
+    } else {
+        format!(
+            "tailscale status --json 执行失败（退出码 {:?}）",
+            out.status.code()
+        )
+    })
+}
+
 pub async fn run_cli_async(args: &[&str]) -> Result<String, String> {
     run_cli_timeout(args, DEFAULT_CLI_TIMEOUT).await
 }
@@ -173,4 +244,34 @@ pub async fn probe() -> Result<String, String> {
 
 pub async fn version() -> Result<String, String> {
     run_cli_timeout(&["version"], Duration::from_secs(5)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_windows_verbatim_prefixes() {
+        assert_eq!(
+            strip_win_verbatim_prefix(PathBuf::from(r"\\?\D:\Program Files\TailCN\kernel")),
+            PathBuf::from(r"D:\Program Files\TailCN\kernel")
+        );
+        assert_eq!(
+            strip_win_verbatim_prefix(PathBuf::from(r"\\?\UNC\server\share\kernel")),
+            PathBuf::from(r"\\server\share\kernel")
+        );
+        assert_eq!(
+            strip_win_verbatim_prefix(PathBuf::from(r"D:\Program Files\TailCN\kernel")),
+            PathBuf::from(r"D:\Program Files\TailCN\kernel")
+        );
+    }
+
+    #[test]
+    fn accepts_valid_status_json_even_on_nonzero_exit() {
+        let stopped = r#"{"BackendState":"Stopped","Self":{}}"#;
+        assert_eq!(extract_valid_status_json(stopped), Some(stopped));
+        assert!(extract_valid_status_json(r#"{"BackendState":""}"#).is_none());
+        assert!(extract_valid_status_json("not json").is_none());
+        assert!(extract_valid_status_json("   ").is_none());
+    }
 }

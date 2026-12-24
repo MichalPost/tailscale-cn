@@ -280,7 +280,60 @@ pub fn extract_clash_error_message(body: &str) -> String {
     body.trim().chars().take(240).collect()
 }
 
-/// 安全无损修复：仅向 Clash Verge 的 `dns_config.yaml` 幂等写入 `fake-ip-filter` 并刷新 Fake-IP 与系统 DNS 缓存。
+const SCRIPT_BEGIN: &str = "// [TailCN-BEGIN]";
+const SCRIPT_END: &str = "// [TailCN-END]";
+
+fn build_script_block(param: &str, eol: &str) -> String {
+    [
+        SCRIPT_BEGIN.to_string(),
+        "  try {".to_string(),
+        format!("    if ({param} && typeof {param} === 'object') {{"),
+        format!("      const __tsDns = ({param}.dns = {param}.dns || {{}});"),
+        "      const __tsFilters = Array.isArray(__tsDns['fake-ip-filter']) ? __tsDns['fake-ip-filter'] : [];".to_string(),
+        "      const __tsNorm = (s) => String(s || '').trim().toLowerCase().replace(/^\\*\\./, '+.');".to_string(),
+        "      for (const __tsD of ['+.tailscale.com', '+.tailscale.io', '+.ts.net']) { if (!__tsFilters.some((x) => __tsNorm(x) === __tsD)) __tsFilters.push(__tsD); }".to_string(),
+        "      __tsDns['fake-ip-filter'] = __tsFilters;".to_string(),
+        format!("      if (Array.isArray({param}.rules)) {{"),
+        "        const __tsRules = ['PROCESS-NAME,tailscaled.exe,DIRECT', 'PROCESS-NAME,tailscale.exe,DIRECT', 'IP-CIDR,100.64.0.0/10,DIRECT,no-resolve', 'IP-CIDR6,fd7a:115c:a1e0::/48,DIRECT,no-resolve', 'DOMAIN-SUFFIX,tailscale.com,DIRECT', 'DOMAIN-SUFFIX,tailscale.io,DIRECT'];".to_string(),
+        format!("        const __tsHas = new Set({param}.rules.map((r) => String(r || '').trim().toLowerCase()));"),
+        format!("        const __tsAdd = __tsRules.filter((r) => !__tsHas.has(r.toLowerCase()));"),
+        format!("        if (__tsAdd.length) {param}.rules = [...__tsAdd, ...{param}.rules];"),
+        "      }".to_string(),
+        "    }".to_string(),
+        "  } catch (_) {}".to_string(),
+        SCRIPT_END.to_string(),
+    ]
+    .join(eol)
+}
+
+fn find_main_param(content: &str) -> Option<String> {
+    let rest = &content[content.find("function main(")? + "function main(".len()..];
+    let first = rest[..rest.find(')')?].split(',').next()?.trim();
+    (!first.is_empty() && first.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$'))
+        .then(|| first.to_string())
+}
+
+pub fn upsert_clash_script_tailscale_bypass(content: &str) -> Option<String> {
+    let eol = if content.contains("\r\n") { "\r\n" } else { "\n" };
+    let param = find_main_param(content)?;
+    let block = build_script_block(&param, eol);
+    if let (Some(b), Some(e)) = (content.find(SCRIPT_BEGIN), content.find(SCRIPT_END)) {
+        let end = e + SCRIPT_END.len();
+        if end > b {
+            return (&content[b..end] != block)
+                .then(|| format!("{}{}{}", &content[..b], block, &content[end..]));
+        }
+    }
+    let needle = format!("return {param}");
+    let ret_pos = content.rmatch_indices(&needle).find_map(|(i, _)| {
+        let next = content[i + needle.len()..].chars().next();
+        (!matches!(next, Some(c) if c.is_ascii_alphanumeric() || c == '_' || c == '$')).then_some(i)
+    })?;
+    let line_start = content[..ret_pos].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    Some(format!("{}{block}{eol}{}", &content[..line_start], &content[line_start..]))
+}
+
+/// 安全无损修复：向 Clash Verge 的 `profiles/Script.js`（全局扩展脚本，防订阅覆盖）与 `dns_config.yaml` 幂等注入 Tailscale 绕过规则，并刷新 Fake-IP 与系统 DNS 缓存。
 /// 绝不调用 `PUT/PATCH /configs` 热改运行中 `tun` 网卡，也绝不覆写 `config.yaml` / `clash-verge.yaml`，防止 `strict-route: true` 下整机断网。
 pub async fn auto_fix_clash_tailscale_bypass(
     controller_url: Option<String>,
@@ -319,6 +372,26 @@ pub async fn auto_fix_clash_tailscale_bypass(
         None => (false, false),
     };
 
+    let script_path = cfg_dir
+        .as_ref()
+        .map(|d| d.join("profiles").join("Script.js"))
+        .filter(|p| p.is_file());
+    let (has_script, script_modified) = match script_path {
+        Some(ref p) => {
+            let content = std::fs::read_to_string(p)
+                .map_err(|e| format!("读取 Clash 全局脚本 {} 失败：{e}", p.display()))?;
+            match upsert_clash_script_tailscale_bypass(&content) {
+                Some(next) => {
+                    std::fs::write(p, next)
+                        .map_err(|e| format!("写入 Clash 全局脚本 {} 失败：{e}", p.display()))?;
+                    (true, true)
+                }
+                None => (true, false),
+            }
+        }
+        None => (false, false),
+    };
+
     let client = reqwest::Client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(3))
@@ -346,12 +419,22 @@ pub async fn auto_fix_clash_tailscale_bypass(
         let _ = tokio::time::timeout(Duration::from_secs(3), cmd.output()).await;
     }
 
-    if has_dns_yaml {
-        if dns_yaml_modified {
-            Ok("已安全写入 Clash Verge 的 dns_config.yaml（fake-ip-filter：+.tailscale.com / +.tailscale.io / +.ts.net）并刷新 Fake-IP 与系统 DNS 缓存（未触碰运行中 TUN 网卡，不会断网）。请在 Clash Verge 中点击一次「重载配置」或重新开启「DNS 覆写」生效。".into())
-        } else {
-            Ok("Clash Verge 的 dns_config.yaml 已包含 Tailscale 过滤规则，已安全刷新 Fake-IP 与系统 DNS 缓存（未修改 TUN 网卡）。若仍提示 Fake-IP，请在 Clash Verge 中确认开启「DNS 覆写」并点一次重载。".into())
+    if has_script || has_dns_yaml {
+        let mut notes = Vec::new();
+        if script_modified {
+            notes.push("已注入 profiles/Script.js 全局扩展脚本（fake-ip-filter + DIRECT 规则，防订阅更新覆盖）");
+        } else if has_script {
+            notes.push("profiles/Script.js 已含绕过规则");
         }
+        if dns_yaml_modified {
+            notes.push("已更新 dns_config.yaml 的 fake-ip-filter");
+        } else if has_dns_yaml {
+            notes.push("dns_config.yaml 已含过滤规则");
+        }
+        Ok(format!(
+            "{}，并已刷新 Fake-IP 与系统 DNS 缓存（未触碰运行中 TUN 网卡）。请在 Clash Verge 点击一次「重载配置」或重开 TUN 开关使其生效。",
+            notes.join("；")
+        ))
     } else if api_res.is_ok() {
         let flush_note = if cache_flushed { "已刷新" } else { "已尝试刷新" };
         Ok(format!(
@@ -403,5 +486,17 @@ mod tests {
             "path is not subpath of home directory or SAFE_PATHS"
         );
         assert_eq!(extract_clash_error_message("raw error text"), "raw error text");
+    }
+
+    #[test]
+    fn injects_clash_script_bypass_idempotently_and_safely() {
+        let def = "function main(config, profileName) {\n  return config;\n}\n";
+        let out = upsert_clash_script_tailscale_bypass(def).expect("injects default script");
+        assert!(out.contains(SCRIPT_BEGIN) && out.contains("+.tailscale.com") && out.contains("return config;"));
+        assert!(upsert_clash_script_tailscale_bypass(&out).is_none());
+        let custom = "function main(cfg) {\n  return cfg;\n}\n";
+        let out_c = upsert_clash_script_tailscale_bypass(custom).expect("supports custom param");
+        assert!(out_c.contains("cfg.dns") && out_c.contains("cfg.rules"));
+        assert!(upsert_clash_script_tailscale_bypass("const x = 1;").is_none());
     }
 }

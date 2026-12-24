@@ -141,6 +141,13 @@ export interface PathSummary {
   offline: number;
 }
 
+export interface LoginResultView {
+  message: string;
+  authUrl: string;
+  browserOpened: boolean;
+  alreadyLoggedIn: boolean;
+}
+
 export interface StatusView {
   backendState: string;
   version: string;

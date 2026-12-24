@@ -2,11 +2,11 @@
 
 use crate::tailscale::cli::{cli_program, hidden_std_command, run_cli_async};
 use crate::tailscale::kernel::{daemon_reachable, wake_kernel};
-use crate::tailscale::localapi;
-use crate::tailscale::prefs::kick_ipn_nonblocking;
+use crate::tailscale::localapi::{self, IpnAuthEvent};
+use crate::tailscale::prefs::detect_controlplane_fake_ip;
+pub use crate::tailscale::profiles::{list_profiles, remove_profile, switch_profile};
 use crate::tailscale::status::{get_status, invalidate_status_cache};
-use crate::tailscale::types::{bool_field, str_field, ProfileView};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::io::Read;
 use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
@@ -44,21 +44,6 @@ fn validate_login_server(url: Option<&str>) -> Result<Option<String>, String> {
         return Err("自定义控制服务器地址须以 https:// 或 http:// 开头".into());
     }
     Ok(Some(raw.trim_end_matches('/').to_string()))
-}
-
-fn validate_profile_id(raw: &str) -> Result<&str, String> {
-    let clean = raw.trim();
-    if clean.is_empty()
-        || clean.len() > 64
-        || clean.starts_with('-')
-        || clean.contains("..")
-        || !clean
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-    {
-        return Err("无效的账号档案标识符".into());
-    }
-    Ok(clean)
 }
 
 fn push_capped(buf: &Arc<Mutex<String>>, chunk: &str) {
@@ -157,12 +142,44 @@ pub fn extract_controlplane_health_hint(health: &[String]) -> Option<String> {
     Some(format!("{joined}{proxy_tip}"))
 }
 
-async fn current_auth_url_or_logged_in(allow_running_done: bool) -> Option<Result<String, String>> {
+fn format_fake_ip_block_error(control_url: &str, fake_ip: &str) -> String {
+    let target = if control_url.trim().is_empty() {
+        "controlplane.tailscale.com".to_string()
+    } else {
+        control_url.trim().to_string()
+    };
+    format!(
+        "无法连接 Tailscale 控制面：本机代理（Clash/Mihomo）正将 {target} 解析为 Fake-IP（{fake_ip}），订阅配置可能覆盖了 dns_config.yaml 的过滤规则。请点击下方「一键修复 Clash 绕过」写入全局扩展脚本 Script.js，然后在 Clash Verge 点击一次「重载配置」（或临时关闭 TUN 开关）后再试。"
+    )
+}
+
+async fn format_controlplane_error(base: &str, control_url: &str, cli_out: &str) -> String {
+    let mut msg = base.to_string();
+    if !cli_out.trim().is_empty() {
+        msg.push_str(&format!("\nCLI 输出：{}", cli_out.trim()));
+    }
+    if let Some(fake_ip) = detect_controlplane_fake_ip(control_url).await {
+        msg.push_str(&format!(
+            "\n代理劫持：检测到控制面域名被 Clash/Mihomo 解析为 Fake-IP（{fake_ip}），请前往「网络体检医生」写入 fake-ip-filter 绕过规则后重试。"
+        ));
+    }
+    if let Ok(s) = get_status().await {
+        if let Some(h) = extract_controlplane_health_hint(&s.health) {
+            msg.push_str(&format!("\n内核告警：{h}"));
+        }
+    }
+    msg
+}
+
+async fn current_auth_url_or_logged_in(
+    allow_running_done: bool,
+    ignore_url: Option<&str>,
+) -> Option<Result<String, String>> {
     invalidate_status_cache();
     let Ok(s) = get_status().await else {
         return None;
     };
-    if !s.auth_url.is_empty() {
+    if !s.auth_url.is_empty() && ignore_url != Some(s.auth_url.as_str()) {
         return Some(Ok(s.auth_url));
     }
     if allow_running_done
@@ -173,6 +190,153 @@ async fn current_auth_url_or_logged_in(allow_running_done: bool) -> Option<Resul
         return Some(Ok("已登录（本机已在组网中）".into()));
     }
     None
+}
+
+async fn try_fast_ipn_login(
+    start_if_nostate: bool,
+    allow_running_done: bool,
+    ignore_url: Option<String>,
+) -> Option<Result<String, String>> {
+    let watch = tokio::spawn(localapi::watch_ipn_bus_for_auth(
+        Duration::from_secs(6),
+        allow_running_done,
+        ignore_url.clone(),
+    ));
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    if start_if_nostate {
+        let patch = if cfg!(windows) {
+            json!({
+                "WantRunning": true,
+                "WantRunningSet": true,
+                "ForceDaemon": true,
+                "ForceDaemonSet": true
+            })
+        } else {
+            json!({ "WantRunning": true, "WantRunningSet": true })
+        };
+        let _ = localapi::request("PATCH", "/localapi/v0/prefs", Some(patch.to_string())).await;
+        let _ = localapi::request("POST", "/localapi/v0/start", Some("{}".to_string())).await;
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let _ = localapi::request("POST", "/localapi/v0/login-interactive", None).await;
+    match watch.await.ok()? {
+        Ok(IpnAuthEvent::AuthUrl(u)) => Some(Ok(u)),
+        Ok(IpnAuthEvent::AlreadyRunning) => Some(Ok("已登录（本机已在组网中）".into())),
+        Ok(IpnAuthEvent::ControlError(err)) => Some(Err(
+            format_controlplane_error(&format!("控制面返回登录错误：{err}"), "", "").await,
+        )),
+        Ok(IpnAuthEvent::Timeout) | Err(_) => {
+            current_auth_url_or_logged_in(allow_running_done, ignore_url.as_deref()).await
+        }
+    }
+}
+
+async fn run_cli_login_fallback(
+    server: Option<String>,
+    allow_running_done: bool,
+    ignore_url: Option<String>,
+) -> Result<String, String> {
+    let control_url = server.as_deref().unwrap_or("");
+    if let Some(fake_ip) = detect_controlplane_fake_ip(control_url).await {
+        return Err(format_fake_ip_block_error(control_url, &fake_ip));
+    }
+    let mut watch = tokio::spawn(localapi::watch_ipn_bus_for_auth(
+        Duration::from_secs(14),
+        allow_running_done,
+        ignore_url.clone(),
+    ));
+    let program = cli_program();
+    let mut cmd = hidden_std_command(&program);
+    cmd.args(["login", "--timeout=120s"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    cmd.arg("--unattended=true");
+    if let Some(ref srv) = server {
+        cmd.arg(format!("--login-server={srv}"));
+    }
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            watch.abort();
+            return Err(format!("无法发起登录进程：{e}"));
+        }
+    };
+    let captured = spawn_output_drain(&mut child);
+    replace_auth_child(Some(child));
+
+    let control_url = server.as_deref().unwrap_or("");
+    for tick in 0..70 {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        if watch.is_finished() {
+            if let Ok(Ok(ev)) = (&mut watch).await {
+                match ev {
+                    IpnAuthEvent::AuthUrl(u) => return Ok(u),
+                    IpnAuthEvent::AlreadyRunning => return Ok("已登录（本机已在组网中）".into()),
+                    IpnAuthEvent::ControlError(err) => {
+                        replace_auth_child(None);
+                        return Err(format_controlplane_error(
+                            &format!("控制面返回登录错误：{err}"),
+                            control_url,
+                            &read_captured(&captured),
+                        )
+                        .await);
+                    }
+                    IpnAuthEvent::Timeout => {}
+                }
+            }
+        }
+        if let Some(url) = extract_auth_url_from_text(&read_captured(&captured)) {
+            watch.abort();
+            return Ok(url);
+        }
+        if let Some(status) = take_exited_auth_child() {
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            let final_out = read_captured(&captured);
+            if let Some(url) = extract_auth_url_from_text(&final_out) {
+                watch.abort();
+                return Ok(url);
+            }
+            if let Some(done) =
+                current_auth_url_or_logged_in(allow_running_done, ignore_url.as_deref()).await
+            {
+                watch.abort();
+                return done;
+            }
+            watch.abort();
+            if status.success() {
+                return Ok(if final_out.is_empty() {
+                    "登录命令已完成，若状态未刷新请点击「刷新」。".into()
+                } else {
+                    final_out
+                });
+            }
+            return Err(format_controlplane_error(
+                &format!("tailscale login 提前退出（状态码 {:?}）", status.code()),
+                control_url,
+                &final_out,
+            )
+            .await);
+        }
+        if tick % 5 == 4 {
+            if let Some(done) =
+                current_auth_url_or_logged_in(allow_running_done, ignore_url.as_deref()).await
+            {
+                watch.abort();
+                return done;
+            }
+        }
+    }
+
+    watch.abort();
+    replace_auth_child(None);
+    let final_out = read_captured(&captured);
+    Err(format_controlplane_error(
+        "等待控制面返回登录链接超时。请检查本机能否访问 login.tailscale.com（或自建 Headscale 地址），或点击「启动服务」确保内嵌内核已就绪。",
+        control_url,
+        &final_out,
+    )
+    .await)
 }
 
 pub async fn login(login_server: Option<String>) -> Result<String, String> {
@@ -188,7 +352,12 @@ pub async fn login(login_server: Option<String>) -> Result<String, String> {
         initial = get_status().await.ok();
     }
 
-    if server.is_none() {
+    let was_running = initial
+        .as_ref()
+        .map(|s| s.backend_state == "Running" && !s.prefs.logged_out)
+        .unwrap_or(false);
+
+    if server.is_none() && !was_running {
         if let Some(ref s) = initial {
             if !s.auth_url.is_empty() {
                 return Ok(s.auth_url.clone());
@@ -206,108 +375,47 @@ pub async fn login(login_server: Option<String>) -> Result<String, String> {
         .await;
     }
 
-    let was_running = initial
-        .as_ref()
-        .map(|s| s.backend_state == "Running" && !s.prefs.logged_out)
-        .unwrap_or(false);
-
     if server.is_none() && !was_running {
-        if let Some(ref s) = initial {
-            if s.backend_state == "NoState" {
-                let _ = kick_ipn_nonblocking().await;
-            }
+        let is_nostate = initial
+            .as_ref()
+            .map(|s| s.backend_state == "NoState")
+            .unwrap_or(false);
+        if let Some(done) = try_fast_ipn_login(is_nostate, true, None).await {
+            return done;
         }
-        let _ = localapi::request("POST", "/localapi/v0/login-interactive", None).await;
-        for _ in 0..8 {
-            tokio::time::sleep(Duration::from_millis(250)).await;
-            if let Some(done) = current_auth_url_or_logged_in(true).await {
-                return done;
-            }
+        if let Some(fake_ip) = detect_controlplane_fake_ip("").await {
+            return Err(format_fake_ip_block_error("", &fake_ip));
         }
     }
 
-    let program = cli_program();
-    let mut cmd = hidden_std_command(&program);
-    cmd.args(["login", "--timeout=120s"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
-    cmd.arg("--unattended=true");
-    if let Some(ref srv) = server {
-        cmd.arg(format!("--login-server={srv}"));
-    }
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("无法发起登录进程：{e}"))?;
-    let captured = spawn_output_drain(&mut child);
-    replace_auth_child(Some(child));
-
+    let ignore_url = if was_running {
+        initial
+            .as_ref()
+            .map(|s| s.auth_url.clone())
+            .filter(|u| !u.is_empty())
+    } else {
+        None
+    };
     let allow_running_done = server.is_none() && !was_running;
-    for _ in 0..40 {
-        tokio::time::sleep(Duration::from_millis(250)).await;
-        let out_now = read_captured(&captured);
-        if let Some(url) = extract_auth_url_from_text(&out_now) { return Ok(url); }
-
-        if let Some(status) = take_exited_auth_child() {
-            tokio::time::sleep(Duration::from_millis(if status.success() { 100 } else { 60 })).await;
-            let final_out = read_captured(&captured);
-            if let Some(url) = extract_auth_url_from_text(&final_out) { return Ok(url); }
-            if let Some(done) = current_auth_url_or_logged_in(allow_running_done).await { return done; }
-            if status.success() {
-                return Ok(if final_out.is_empty() { "登录命令已完成，若状态未刷新请点击「刷新」。".into() } else { final_out });
-            }
-            let health_hint = get_status().await.ok().and_then(|s| extract_controlplane_health_hint(&s.health));
-            let mut msg = format!("tailscale login 提前退出（状态码 {:?}）", status.code());
-            if !final_out.is_empty() { msg.push_str(&format!("：{final_out}")); }
-            if let Some(h) = health_hint { msg.push_str(&format!("\n内核告警：{h}")); }
-            return Err(msg);
-        }
-
-        if let Some(done) = current_auth_url_or_logged_in(allow_running_done).await { return done; }
-    }
-
-    replace_auth_child(None);
-    let final_out = read_captured(&captured);
-    let health_hint = get_status().await.ok().and_then(|s| extract_controlplane_health_hint(&s.health));
-    let mut msg = String::from("等待控制面返回登录链接超时。请检查本机能否访问 login.tailscale.com（或自建 Headscale 地址），或点击「启动服务」确保内嵌内核已就绪。");
-    if !final_out.is_empty() { msg.push_str(&format!("\nCLI 输出：{final_out}")); }
-    if let Some(h) = health_hint { msg.push_str(&format!("\n内核告警：{h}")); }
-    Err(msg)
+    run_cli_login_fallback(server, allow_running_done, ignore_url).await
 }
 
 pub async fn force_reauth(login_server: Option<String>) -> Result<String, String> {
     let server = validate_login_server(login_server.as_deref())?;
-    let mut cmd = hidden_std_command(cli_program());
-    cmd.args(["up", "--force-reauth"]).stdout(Stdio::piped()).stderr(Stdio::piped());
-    #[cfg(windows)]
-    cmd.arg("--unattended=true");
-    if let Some(ref srv) = server { cmd.arg(format!("--login-server={srv}")); }
-    let mut child = cmd.spawn().map_err(|e| format!("无法发起重新验证：{e}"))?;
-    let captured = spawn_output_drain(&mut child);
-    replace_auth_child(Some(child));
+    invalidate_status_cache();
+    let ignore_url = get_status()
+        .await
+        .ok()
+        .map(|s| s.auth_url)
+        .filter(|u| !u.is_empty());
 
-    for _ in 0..45 {
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        if let Some(url) = extract_auth_url_from_text(&read_captured(&captured)) { return Ok(url); }
-        if let Some(status) = take_exited_auth_child() {
-            tokio::time::sleep(Duration::from_millis(80)).await;
-            let final_out = read_captured(&captured);
-            if let Some(url) = extract_auth_url_from_text(&final_out) { return Ok(url); }
-            invalidate_status_cache();
-            if let Ok(s) = get_status().await {
-                if !s.auth_url.is_empty() { return Ok(s.auth_url); }
-            }
-            if !status.success() {
-                return Err(format!("重新验证提前退出（状态码 {:?}）{}", status.code(), if final_out.is_empty() { String::new() } else { format!("：{final_out}") }));
-            }
-            return Ok("重新验证已完成。".into());
-        }
-        invalidate_status_cache();
-        if let Ok(s) = get_status().await {
-            if !s.auth_url.is_empty() { return Ok(s.auth_url); }
+    if server.is_none() {
+        if let Some(done) = try_fast_ipn_login(false, false, ignore_url.clone()).await {
+            return done;
         }
     }
-    Ok("已向组网服务发起重新验证请求；若浏览器未自动弹出，请点击「浏览器登录」。".into())
+
+    run_cli_login_fallback(server, false, ignore_url).await
 }
 
 pub async fn logout() -> Result<String, String> {
@@ -324,137 +432,9 @@ pub async fn logout() -> Result<String, String> {
     Ok(out)
 }
 
-fn map_profile_json(p: &Value, current_id: &str) -> ProfileView {
-    let id = {
-        let a = str_field(p, "id");
-        if !a.is_empty() { a } else { str_field(p, "ID") }
-    };
-    let nickname = {
-        let a = str_field(p, "nickname");
-        if !a.is_empty() { a } else { str_field(p, "Name") }
-    };
-    let tailnet = {
-        let a = str_field(p, "tailnet");
-        if !a.is_empty() {
-            a
-        } else {
-            p.get("NetworkProfile")
-                .map(|np| {
-                    let d = str_field(np, "DisplayName");
-                    if !d.is_empty() { d } else { str_field(np, "DomainName") }
-                })
-                .unwrap_or_default()
-        }
-    };
-    let account = {
-        let a = str_field(p, "account");
-        if !a.is_empty() {
-            a
-        } else {
-            p.get("UserProfile")
-                .map(|up| str_field(up, "LoginName"))
-                .unwrap_or_default()
-        }
-    };
-    let control_url = {
-        let a = str_field(p, "ControlURL");
-        if !a.is_empty() { a } else { str_field(p, "controlUrl") }
-    };
-    let selected = bool_field(p, "selected") || (!current_id.is_empty() && id == current_id);
-    ProfileView {
-        id,
-        nickname,
-        tailnet,
-        account,
-        control_url,
-        selected,
-    }
-}
-
-pub async fn list_profiles() -> Result<Vec<ProfileView>, String> {
-    if let (Ok(all_val), cur_res) = tokio::join!(
-        localapi::get_json("/localapi/v0/profiles/"),
-        localapi::get_json("/localapi/v0/profiles/current")
-    ) {
-        let current_id = cur_res
-            .ok()
-            .map(|c| {
-                let id = str_field(&c, "ID");
-                if !id.is_empty() { id } else { str_field(&c, "id") }
-            })
-            .unwrap_or_default();
-        if let Some(arr) = all_val.as_array() {
-            return Ok(arr
-                .iter()
-                .map(|p| map_profile_json(p, &current_id))
-                .filter(|p| !p.id.is_empty())
-                .collect());
-        }
-    }
-
-    let text = match run_cli_async(&["switch", "--list", "--json"]).await {
-        Ok(t) => t,
-        Err(e) => {
-            if e.to_lowercase().contains("not logged in")
-                || e.to_lowercase().contains("no profiles")
-            {
-                return Ok(vec![]);
-            }
-            return Err(e);
-        }
-    };
-    if text.trim().is_empty() || text.trim() == "null" {
-        return Ok(vec![]);
-    }
-    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-    if v.is_null() {
-        return Ok(vec![]);
-    }
-    if let Some(arr) = v.as_array() {
-        return Ok(arr.iter().map(|p| map_profile_json(p, "")).collect());
-    }
-    Ok(vec![])
-}
-
-pub async fn switch_profile(id: String) -> Result<String, String> {
-    let clean = validate_profile_id(&id)?;
-    if localapi::request("POST", &format!("/localapi/v0/profiles/{clean}"), None)
-        .await
-        .is_ok()
-    {
-        invalidate_status_cache();
-        return Ok("已切换账号档案".into());
-    }
-    let out = run_cli_async(&["switch", clean]).await?;
-    invalidate_status_cache();
-    Ok(out)
-}
-
-pub async fn remove_profile(id: String) -> Result<String, String> {
-    let clean = validate_profile_id(&id)?;
-    if localapi::request("DELETE", &format!("/localapi/v0/profiles/{clean}"), None)
-        .await
-        .is_ok()
-    {
-        invalidate_status_cache();
-        return Ok("已移除本地账号档案".into());
-    }
-    let out = run_cli_async(&["switch", "remove", clean]).await?;
-    invalidate_status_cache();
-    Ok(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn rejects_unsafe_profile_ids() {
-        assert!(validate_profile_id("1a2b_profile").is_ok());
-        assert!(validate_profile_id("../logout").is_err());
-        assert!(validate_profile_id("-flag").is_err());
-        assert!(validate_profile_id("a/b").is_err());
-    }
 
     #[test]
     fn extracts_auth_url_from_cli_output() {

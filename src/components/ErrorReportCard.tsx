@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { Bot, Check, Copy, TriangleAlert, X } from "lucide-react";
+import { Bot, Check, Copy, TriangleAlert, Wrench, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CodeBlock } from "@/components/ui/code";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -20,9 +20,13 @@ export function ErrorReportCard({
   status,
   extra,
   onDismiss,
+  onFixClash,
+  fixingClash = false,
   className,
 }: ErrorReportInput & {
   onDismiss?: () => void;
+  onFixClash?: () => void;
+  fixingClash?: boolean;
   className?: string;
 }) {
   const { copiedKey, copyWithFeedback } = useCopyFeedback<"report" | "msg">();
@@ -70,6 +74,10 @@ export function ErrorReportCard({
   if (!message?.trim()) return null;
 
   const redactedMsg = redactDiagnosticText(message.trim());
+  const isClashProxyIssue =
+    /fake-ip|clash|mihomo|coordination server|controlplane\.tailscale\.com/i.test(
+      message,
+    );
 
   return (
     <div
@@ -105,6 +113,17 @@ export function ErrorReportCard({
           </ScrollArea>
 
           <div className="flex flex-wrap items-center gap-2">
+            {isClashProxyIssue && onFixClash ? (
+              <Button
+                size="xs"
+                variant="secondary"
+                loading={fixingClash}
+                onClick={onFixClash}
+              >
+                {!fixingClash ? <Wrench /> : null}
+                一键修复 Clash 绕过
+              </Button>
+            ) : null}
             <Button
               size="xs"
               onClick={() =>

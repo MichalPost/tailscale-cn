@@ -33,15 +33,26 @@ export function KernelBanner({
   status,
   kernel,
   pendingAction,
+  initializing = false,
   onStartKernel,
   onStopKernel,
 }: {
   status: StatusView | null;
   kernel: KernelInfo | null;
   pendingAction: string | null;
+  initializing?: boolean;
   onStartKernel: () => void;
   onStopKernel: () => void;
 }) {
+  if (initializing && !status && !kernel) {
+    return (
+      <div className="mb-4 flex items-center gap-2 rounded-lg border border-border bg-card px-3.5 py-2 text-xs text-muted-foreground">
+        <span className="size-2 animate-pulse rounded-full bg-info" aria-hidden />
+        <span>正在检测本地组网服务状态…</span>
+      </div>
+    );
+  }
+
   const needsAction = needsKernelHelp(status, kernel);
   const externalService = !!(
     kernel?.ready &&

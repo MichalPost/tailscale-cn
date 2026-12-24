@@ -85,6 +85,8 @@ export interface PageRouterProps {
   actionBusy: boolean;
   manualRefreshing: boolean;
   pendingAction: string | null;
+  initializing?: boolean;
+  authUrl?: string;
   deviceFilterPreset: DeviceDrillFilter;
   onFilterChange: (next: DeviceDrillFilter) => void;
   onDrillDevices: (next: DeviceDrillFilter) => void;
@@ -131,6 +133,8 @@ export const PageRouter = memo(function PageRouter({
   actionBusy,
   manualRefreshing,
   pendingAction,
+  initializing,
+  authUrl,
   deviceFilterPreset,
   onFilterChange,
   onDrillDevices,
@@ -166,6 +170,8 @@ export const PageRouter = memo(function PageRouter({
           derpNames={derpNames}
           refreshing={manualRefreshing}
           pendingAction={pendingAction}
+          initializing={initializing}
+          authUrl={authUrl}
           onRefresh={onRefresh}
           onToggle={onToggleRunning}
           onEnsureKernel={onStartKernel}
@@ -300,6 +306,7 @@ export const PageRouter = memo(function PageRouter({
           status={status}
           busy={actionBusy}
           pendingAction={pendingAction}
+          authUrl={authUrl}
           onLogin={onLogin}
           onLogout={onLogout}
           onReauth={onReauth}

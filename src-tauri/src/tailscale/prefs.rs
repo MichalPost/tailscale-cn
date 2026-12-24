@@ -46,7 +46,7 @@ pub async fn detect_controlplane_fake_ip(control_url: &str) -> Option<String> {
                 _ => None,
             })
     });
-    tokio::time::timeout(Duration::from_millis(1200), fut)
+    tokio::time::timeout(Duration::from_millis(3000), fut)
         .await
         .ok()
         .and_then(Result::ok)

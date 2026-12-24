@@ -26,6 +26,8 @@
   ; Ensure service startup type is auto (prevents error 1058 if previously disabled).
   nsExec::ExecToLog 'sc config Tailscale start= auto'
   Pop $0
+  nsExec::ExecToLog 'sc failure Tailscale reset= 86400 actions= restart/3000/restart/5000/restart/10000'
+  Pop $0
 
   ; Idempotent Windows Firewall rules for direct P2P WireGuard connectivity (prevents forced DERP fallback).
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="TailCN tailscaled (In)"'

@@ -33,9 +33,11 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import type { PageId } from "@/lib/pages";
+import { safeOpenUrl } from "@/lib/desktop";
 import { type KernelInfo, type StatusView } from "@/lib/tailscale";
 import type { TelemetrySnapshot } from "@/lib/telemetry";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
+import { toast } from "sonner";
 
 export function OverviewPage({
   status,
@@ -44,6 +46,8 @@ export function OverviewPage({
   derpNames = {},
   refreshing,
   pendingAction,
+  initializing = false,
+  authUrl = "",
   onRefresh,
   onToggle,
   onEnsureKernel,
@@ -59,6 +63,8 @@ export function OverviewPage({
   derpNames?: Record<string, string>;
   refreshing: boolean;
   pendingAction: string | null;
+  initializing?: boolean;
+  authUrl?: string;
   onRefresh: () => void | Promise<unknown>;
   onToggle: (want: boolean) => void | Promise<unknown>;
   onEnsureKernel: () => void;
@@ -70,13 +76,14 @@ export function OverviewPage({
 }) {
   const { copiedKey, copyWithFeedback } = useCopyFeedback<"auth">();
   const backend = status?.backendState;
-  const kernelDown = needsKernelHelp(status, kernel) && !status;
+  const effectiveAuthUrl = authUrl || status?.authUrl || "";
+  const kernelDown = !initializing && needsKernelHelp(status, kernel) && !status;
   const isNoState = !kernelDown && backend === "NoState";
   const needAuth =
     !kernelDown &&
     (backend === "NeedsLogin" ||
       !!status?.prefs.loggedOut ||
-      !!status?.authUrl);
+      !!effectiveAuthUrl);
 
   const primaryIp = status?.selfIps?.[0] || "";
   const relayCode = (status?.selfRelay || "").toLowerCase();
@@ -118,6 +125,7 @@ export function OverviewPage({
         status={status}
         refreshing={refreshing}
         toggling={pendingAction === "toggle-running"}
+        initializing={initializing}
         onRefresh={onRefresh}
         onToggle={onToggle}
         onDrillDevices={onDrillDevices}
@@ -135,21 +143,35 @@ export function OverviewPage({
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {status?.authUrl ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    void copyWithFeedback(
-                      status.authUrl,
-                      "auth",
-                      "已复制浏览器登录验证链接",
-                    )
-                  }
-                >
-                  {copiedKey === "auth" ? <Check /> : <Copy />}
-                  复制验证链接
-                </Button>
+              {effectiveAuthUrl ? (
+                <>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      void safeOpenUrl(effectiveAuthUrl).catch((e) =>
+                        toast.error(e instanceof Error ? e.message : String(e)),
+                      )
+                    }
+                  >
+                    <ExternalLink />
+                    在浏览器中打开
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      void copyWithFeedback(
+                        effectiveAuthUrl,
+                        "auth",
+                        "已复制浏览器登录验证链接",
+                      )
+                    }
+                  >
+                    {copiedKey === "auth" ? <Check /> : <Copy />}
+                    复制验证链接
+                  </Button>
+                </>
               ) : null}
               <Button
                 size="sm"
@@ -157,7 +179,7 @@ export function OverviewPage({
                 onClick={onLogin}
               >
                 {pendingAction !== "auth-login" ? <LogIn /> : null}
-                浏览器登录
+                {pendingAction === "auth-login" ? "正在获取登录链接…" : "浏览器登录"}
               </Button>
             </div>
           </CardContent>

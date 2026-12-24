@@ -54,7 +54,11 @@ export async function safeOpenUrl(url: string): Promise<void> {
     window.open(trimmed, "_blank", "noopener,noreferrer");
     return;
   }
-  await openUrl(trimmed);
+  try {
+    await tsApi.openUrl(trimmed);
+  } catch {
+    await openUrl(trimmed);
+  }
 }
 
 export async function getStoredColorTheme(): Promise<ColorThemeId | null> {

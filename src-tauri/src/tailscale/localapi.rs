@@ -1,12 +1,13 @@
-//! Tailscale LocalAPI 直连通道：
-//! - Windows: `\\.\pipe\ProtectedPrefix\Administrators\Tailscale\tailscaled`
+//! Tailscale LocalAPI 异步直连通道：
+//! - Windows: `\\.\pipe\ProtectedPrefix\Administrators\Tailscale\tailscaled`（Tokio 异步重叠 I/O，超时零线程泄漏）
 //! - Unix (Linux/macOS): `/var/run/tailscale/tailscaled.sock`
-//! 采用 O(N) 尾帧快速检测的 Chunk 读取器，并在 `get_json` 直接使用 `serde_json::from_slice` 消除 UTF-8 String 二次拷贝。
+//! 流式 IPN 事件监听（`/localapi/v0/watch-ipn-bus?mask=1`）已拆至 `ipnbus.rs`。
 
+pub use crate::tailscale::ipnbus::{watch_ipn_bus_for_auth, IpnAuthEvent};
 use serde_json::Value;
-use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
 #[cfg(windows)]
 const WIN_PIPE_PATH: &str = r"\\.\pipe\ProtectedPrefix\Administrators\Tailscale\tailscaled";
@@ -17,7 +18,8 @@ const UNIX_SOCK_PATHS: &[&str] = &[
     "/run/tailscale/tailscaled.sock",
 ];
 
-const MAX_LOCALAPI_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_LOCALAPI_BYTES: usize = 8 * 1024 * 1024;
+const REQUEST_TIMEOUT: Duration = Duration::from_millis(4000);
 static LAST_FAST_OK: AtomicBool = AtomicBool::new(false);
 
 pub fn is_fast_path_active() -> bool {
@@ -37,7 +39,7 @@ struct LocalHttpBytesResponse {
     body: Vec<u8>,
 }
 
-fn build_http_request(method: &str, path: &str, body: Option<&str>) -> Vec<u8> {
+pub(crate) fn build_http_request(method: &str, path: &str, body: Option<&str>) -> Vec<u8> {
     let clean_path = if path.starts_with('/') {
         path.to_string()
     } else {
@@ -64,7 +66,7 @@ fn build_http_request(method: &str, path: &str, body: Option<&str>) -> Vec<u8> {
     }
 }
 
-/// 快速检查缓冲区是否已可能包含 chunked 结束符 `0\r\n\r\n`，避免每个 8KB 分片从头 O(N^2) 重扫描。
+/// 快速检查缓冲区是否已可能包含 chunked 结束符 `0\r\n\r\n`，避免每个分片从头 O(N^2) 重扫描。
 fn may_have_chunked_terminator(data: &[u8]) -> bool {
     data.ends_with(b"0\r\n\r\n") || data.windows(5).rev().take(64).any(|w| w == b"0\r\n\r\n")
 }
@@ -100,10 +102,10 @@ fn try_decode_chunked_complete(mut data: &[u8]) -> Result<Option<Vec<u8>>, Strin
     }
 }
 
-struct ParsedHead {
-    status: u16,
-    body_offset: usize,
-    is_chunked: bool,
+pub(crate) struct ParsedHead {
+    pub(crate) status: u16,
+    pub(crate) body_offset: usize,
+    pub(crate) is_chunked: bool,
     content_len: Option<usize>,
 }
 
@@ -114,7 +116,7 @@ fn is_bodyless_status(method: &str, status: u16) -> bool {
         || (100..200).contains(&status)
 }
 
-fn try_parse_headers(raw: &[u8]) -> Result<Option<ParsedHead>, String> {
+pub(crate) fn try_parse_headers(raw: &[u8]) -> Result<Option<ParsedHead>, String> {
     let Some(hdr_end) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
         return Ok(None);
     };
@@ -149,7 +151,7 @@ fn try_parse_headers(raw: &[u8]) -> Result<Option<ParsedHead>, String> {
     }))
 }
 
-fn read_http_stream_bytes<R: Read>(
+async fn read_http_stream_bytes_async<R: AsyncRead + Unpin>(
     method: &str,
     reader: &mut R,
 ) -> Result<LocalHttpBytesResponse, String> {
@@ -185,7 +187,7 @@ fn read_http_stream_bytes<R: Read>(
             }
         }
 
-        let n = reader.read(&mut scratch).map_err(|e| e.to_string())?;
+        let n = reader.read(&mut scratch).await.map_err(|e| e.to_string())?;
         if n == 0 {
             break;
         }
@@ -225,66 +227,55 @@ fn read_http_stream_bytes<R: Read>(
     })
 }
 
-fn exchange_blocking_bytes(
+#[cfg(windows)]
+pub(crate) async fn connect_localapi() -> Result<tokio::net::windows::named_pipe::NamedPipeClient, String> {
+    use tokio::net::windows::named_pipe::ClientOptions;
+    let mut last_err = String::from("无法打开 Tailscale 命名管道");
+    for _ in 0..25 {
+        match ClientOptions::new().open(WIN_PIPE_PATH) {
+            Ok(client) => return Ok(client),
+            Err(e) => {
+                last_err = e.to_string();
+                if e.raw_os_error() == Some(231) {
+                    tokio::time::sleep(Duration::from_millis(40)).await;
+                    continue;
+                }
+                break;
+            }
+        }
+    }
+    Err(last_err)
+}
+
+#[cfg(unix)]
+pub(crate) async fn connect_localapi() -> Result<tokio::net::UnixStream, String> {
+    let sock_path = UNIX_SOCK_PATHS
+        .iter()
+        .find(|p| std::path::Path::new(p).exists())
+        .ok_or_else(|| "未找到 tailscaled.sock".to_string())?;
+    tokio::net::UnixStream::connect(sock_path)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(not(any(windows, unix)))]
+pub(crate) async fn connect_localapi() -> Result<tokio::io::Empty, String> {
+    Err("当前平台不支持 LocalAPI 套接字直连".into())
+}
+
+async fn exchange_async_bytes(
     method: &str,
     path: &str,
     body: Option<&str>,
 ) -> Result<LocalHttpBytesResponse, String> {
     let req_bytes = build_http_request(method, path, body);
-
-    #[cfg(windows)]
-    {
-        let mut last_err = String::from("无法打开 Tailscale 命名管道");
-        let mut pipe_opt = None;
-        for _ in 0..6 {
-            use std::os::windows::fs::OpenOptionsExt;
-            const SECURITY_SQOS_PRESENT: u32 = 0x0010_0000;
-            const SECURITY_IDENTIFICATION: u32 = 0x0001_0000;
-            match std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .security_qos_flags(SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION)
-                .open(WIN_PIPE_PATH)
-            {
-                Ok(f) => {
-                    pipe_opt = Some(f);
-                    break;
-                }
-                Err(e) => {
-                    last_err = e.to_string();
-                    if e.raw_os_error() == Some(231) {
-                        std::thread::sleep(Duration::from_millis(20));
-                        continue;
-                    }
-                    break;
-                }
-            }
-        }
-        let mut pipe = pipe_opt.ok_or(last_err)?;
-        pipe.write_all(&req_bytes).map_err(|e| e.to_string())?;
-        let _ = pipe.flush();
-        return read_http_stream_bytes(method, &mut pipe);
-    }
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::net::UnixStream;
-        let sock_path = UNIX_SOCK_PATHS
-            .iter()
-            .find(|p| std::path::Path::new(p).exists())
-            .ok_or_else(|| "未找到 tailscaled.sock".to_string())?;
-        let mut stream = UnixStream::connect(sock_path).map_err(|e| e.to_string())?;
-        let _ = stream.set_read_timeout(Some(Duration::from_millis(1500)));
-        let _ = stream.set_write_timeout(Some(Duration::from_millis(1500)));
-        stream.write_all(&req_bytes).map_err(|e| e.to_string())?;
-        let _ = stream.flush();
-        return read_http_stream_bytes(method, &mut stream);
-    }
-
-    #[cfg(not(any(windows, unix)))]
-    {
-        Err("当前平台不支持 LocalAPI 套接字直连".into())
-    }
+    let mut stream = connect_localapi().await?;
+    stream
+        .write_all(&req_bytes)
+        .await
+        .map_err(|e| e.to_string())?;
+    let _ = stream.flush().await;
+    read_http_stream_bytes_async(method, &mut stream).await
 }
 
 async fn request_bytes(
@@ -292,12 +283,9 @@ async fn request_bytes(
     path: &str,
     body: Option<String>,
 ) -> Result<LocalHttpBytesResponse, String> {
-    let m = method.to_string();
-    let p = path.to_string();
-    let fut =
-        tokio::task::spawn_blocking(move || exchange_blocking_bytes(&m, &p, body.as_deref()));
-    match tokio::time::timeout(Duration::from_millis(1800), fut).await {
-        Ok(Ok(Ok(resp))) => {
+    let fut = exchange_async_bytes(method, path, body.as_deref());
+    match tokio::time::timeout(REQUEST_TIMEOUT, fut).await {
+        Ok(Ok(resp)) => {
             LAST_FAST_OK.store(true, Ordering::Relaxed);
             if !(200..300).contains(&resp.status) {
                 let msg = String::from_utf8_lossy(&resp.body);
@@ -305,13 +293,9 @@ async fn request_bytes(
             }
             Ok(resp)
         }
-        Ok(Ok(Err(e))) => {
-            LAST_FAST_OK.store(false, Ordering::Relaxed);
-            Err(e)
-        }
         Ok(Err(e)) => {
             LAST_FAST_OK.store(false, Ordering::Relaxed);
-            Err(e.to_string())
+            Err(e)
         }
         Err(_) => {
             LAST_FAST_OK.store(false, Ordering::Relaxed);
@@ -342,20 +326,20 @@ mod tests {
     use super::*;
     use std::io::Cursor;
 
-    #[test]
-    fn parses_chunked_stream_immediately_at_zero_terminator() {
+    #[tokio::test]
+    async fn parses_chunked_stream_immediately_at_zero_terminator() {
         let raw = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n7\r\n{\"ok\":1\r\n1\r\n}\r\n0\r\n\r\nTRAILING_KEEPALIVE";
         let mut cur = Cursor::new(&raw[..]);
-        let resp = read_http_stream_bytes("GET", &mut cur).ok();
+        let resp = read_http_stream_bytes_async("GET", &mut cur).await.ok();
         assert_eq!(resp.as_ref().map(|r| r.status), Some(200));
         assert_eq!(resp.as_ref().map(|r| r.body.as_slice()), Some(&b"{\"ok\":1}"[..]));
     }
 
-    #[test]
-    fn returns_immediately_for_204_no_content() {
+    #[tokio::test]
+    async fn returns_immediately_for_204_no_content() {
         let raw = b"HTTP/1.1 204 No Content\r\nDate: Mon\r\n\r\n";
         let mut cur = Cursor::new(&raw[..]);
-        let resp = read_http_stream_bytes("DELETE", &mut cur).ok();
+        let resp = read_http_stream_bytes_async("DELETE", &mut cur).await.ok();
         assert_eq!(resp.as_ref().map(|r| r.status), Some(204));
         assert_eq!(resp.as_ref().map(|r| r.body.len()), Some(0));
     }
