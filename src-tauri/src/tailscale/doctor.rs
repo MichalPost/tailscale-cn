@@ -1,5 +1,6 @@
 //! 一键系统与网络体检医生（9 维度量化评分 0–100 + Clash/Mihomo 198.18.0.0/15 Fake-IP TUN 冲突检测 + 一键修复引导）。
 
+use crate::tailscale::clash_detect::{detect_clash_bypass_status, ClashBypassStatus};
 use crate::tailscale::cli::hidden_tokio_command;
 use crate::tailscale::drive_mount::webclient_status;
 use crate::tailscale::kernel::kernel_info;
@@ -46,6 +47,74 @@ async fn detect_proxy_tun_conflict() -> (bool, String) {
     }
 }
 
+fn build_proxy_tun_check(
+    fake_ip: Option<String>,
+    proxy_conflict: (bool, String),
+    bypass: &ClashBypassStatus,
+) -> (DoctorCheckItem, i32) {
+    if let Some(fake) = fake_ip {
+        let detail = if bypass.configured {
+            format!(
+                "检测到控制面 Fake-IP DNS 劫持：controlplane.tailscale.com -> {fake}。本机已写入绕过规则（{}）但尚未生效，请在 Clash Verge 点击一次「重载配置」或重开 TUN 开关后重新体检。",
+                bypass.sources.join("、")
+            )
+        } else {
+            format!(
+                "检测到控制面 Fake-IP DNS 劫持：controlplane.tailscale.com -> {fake}。点击「一键自动修复」将安全写入 Clash Verge 的 profiles/Script.js（全局扩展脚本，防订阅更新覆盖）与 dns_config.yaml 并刷新 Fake-IP/DNS 缓存（不触碰运行中 TUN 网卡、不会断网），完成后请在 Clash Verge 点击一次「重载配置」生效。"
+            )
+        };
+        return (
+            DoctorCheckItem {
+                id: "proxy-tun".into(),
+                label: "第三方代理虚拟网卡 (Clash/Mihomo) 兼容性".into(),
+                status: "fail".into(),
+                detail,
+                fix_action: Some("fix-clash-bypass".into()),
+            },
+            -18,
+        );
+    }
+
+    let (has_conflict, conflict_msg) = proxy_conflict;
+    if has_conflict && bypass.configured {
+        (
+            DoctorCheckItem {
+                id: "proxy-tun".into(),
+                label: "第三方代理虚拟网卡 (Clash/Mihomo) 兼容性".into(),
+                status: "pass".into(),
+                detail: format!(
+                    "检测到代理虚拟网卡，已配置 Tailscale 绕过规则（{}），且控制面 DNS 解析正常。",
+                    bypass.sources.join("、")
+                ),
+                fix_action: None,
+            },
+            0,
+        )
+    } else if has_conflict {
+        (
+            DoctorCheckItem {
+                id: "proxy-tun".into(),
+                label: "第三方代理虚拟网卡 (Clash/Mihomo) 兼容性".into(),
+                status: "warn".into(),
+                detail: conflict_msg,
+                fix_action: Some("fix-clash-bypass".into()),
+            },
+            -6,
+        )
+    } else {
+        (
+            DoctorCheckItem {
+                id: "proxy-tun".into(),
+                label: "第三方代理虚拟网卡 (Clash/Mihomo) 兼容性".into(),
+                status: "pass".into(),
+                detail: conflict_msg,
+                fix_action: None,
+            },
+            0,
+        )
+    }
+}
+
 pub async fn doctor_run() -> DoctorReportView {
     let (kinfo, status_res, proxy_conflict, fake_ip, wc, fwd) = tokio::join!(
         kernel_info(),
@@ -55,6 +124,11 @@ pub async fn doctor_run() -> DoctorReportView {
         webclient_status(),
         ip_forward_hint()
     );
+    let clash_bypass = if fake_ip.is_some() || proxy_conflict.0 {
+        detect_clash_bypass_status().await
+    } else {
+        ClashBypassStatus::default()
+    };
 
     let mut checks = Vec::with_capacity(9);
     let mut score: i32 = 100;
@@ -230,32 +304,9 @@ pub async fn doctor_run() -> DoctorReportView {
     }
 
     // 8. 国内常见代理 Fake-IP / TUN 冲突检查
-    if let Some(fake) = fake_ip {
-        score -= 18;
-        checks.push(DoctorCheckItem {
-            id: "proxy-tun".into(),
-            label: "第三方代理虚拟网卡 (Clash/Mihomo) 兼容性".into(),
-            status: "fail".into(),
-            detail: format!(
-                "检测到控制面 Fake-IP DNS 劫持：controlplane.tailscale.com -> {fake}。点击「一键自动修复」将安全写入 Clash Verge 的 profiles/Script.js（全局扩展脚本，防订阅更新覆盖）与 dns_config.yaml 并刷新 Fake-IP/DNS 缓存（不触碰运行中 TUN 网卡、不会断网），完成后请在 Clash Verge 点击一次「重载配置」生效。"
-            ),
-            fix_action: Some("fix-clash-bypass".into()),
-        });
-    } else {
-        let (has_conflict, conflict_msg) = proxy_conflict;
-        checks.push(DoctorCheckItem {
-            id: "proxy-tun".into(),
-            label: "第三方代理虚拟网卡 (Clash/Mihomo) 兼容性".into(),
-            status: if has_conflict {
-                score -= 6;
-                "warn".into()
-            } else {
-                "pass".into()
-            },
-            detail: conflict_msg,
-            fix_action: if has_conflict { Some("fix-clash-bypass".into()) } else { None },
-        });
-    }
+    let (proxy_item, proxy_delta) = build_proxy_tun_check(fake_ip, proxy_conflict, &clash_bypass);
+    score += proxy_delta;
+    checks.push(proxy_item);
 
     // 9. Taildrive WebDAV 盘符挂载环境
     if !wc.supported || (wc.running && wc.basic_auth_level >= 2) {
@@ -290,5 +341,60 @@ pub async fn doctor_run() -> DoctorReportView {
         score: final_score,
         summary,
         checks,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn configured() -> ClashBypassStatus {
+        ClashBypassStatus {
+            configured: true,
+            sources: vec!["profiles/Script.js".into(), "dns_config.yaml".into()],
+        }
+    }
+
+    #[test]
+    fn proxy_tun_check_covers_all_five_states() {
+        let (item, delta) = build_proxy_tun_check(
+            Some("198.18.0.1".into()),
+            (true, "conflict".into()),
+            &configured(),
+        );
+        assert_eq!(item.status, "fail");
+        assert_eq!(delta, -18);
+        assert_eq!(item.fix_action.as_deref(), Some("fix-clash-bypass"));
+        assert!(item.detail.contains("重载配置") && item.detail.contains("profiles/Script.js"));
+
+        let (item, delta) = build_proxy_tun_check(
+            Some("198.18.0.1".into()),
+            (true, "conflict".into()),
+            &ClashBypassStatus::default(),
+        );
+        assert_eq!(item.status, "fail");
+        assert_eq!(delta, -18);
+        assert_eq!(item.fix_action.as_deref(), Some("fix-clash-bypass"));
+        assert!(item.detail.contains("一键自动修复"));
+
+        let (item, delta) = build_proxy_tun_check(None, (true, "conflict".into()), &configured());
+        assert_eq!(item.status, "pass");
+        assert_eq!(delta, 0);
+        assert_eq!(item.fix_action, None);
+        assert!(item.detail.contains("profiles/Script.js、dns_config.yaml"));
+
+        let (item, delta) =
+            build_proxy_tun_check(None, (true, "conflict msg".into()), &ClashBypassStatus::default());
+        assert_eq!(item.status, "warn");
+        assert_eq!(delta, -6);
+        assert_eq!(item.fix_action.as_deref(), Some("fix-clash-bypass"));
+        assert_eq!(item.detail, "conflict msg");
+
+        let (item, delta) =
+            build_proxy_tun_check(None, (false, "clean msg".into()), &ClashBypassStatus::default());
+        assert_eq!(item.status, "pass");
+        assert_eq!(delta, 0);
+        assert_eq!(item.fix_action, None);
+        assert_eq!(item.detail, "clean msg");
     }
 }

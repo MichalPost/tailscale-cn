@@ -30,7 +30,7 @@ pub fn normalize_loopback_controller(raw: &str) -> Result<String, String> {
     Ok(with_scheme)
 }
 
-fn clash_verge_config_dir() -> Option<PathBuf> {
+pub(crate) fn clash_verge_config_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     {
         let appdata = std::env::var_os("APPDATA")?;
@@ -43,7 +43,7 @@ fn clash_verge_config_dir() -> Option<PathBuf> {
     }
 }
 
-fn strip_yaml_scalar(val: &str) -> String {
+pub(crate) fn strip_yaml_scalar(val: &str) -> String {
     val.trim().trim_matches('\'').trim_matches('"').trim().to_string()
 }
 
@@ -69,11 +69,11 @@ pub fn read_controller_and_secret_from_yaml(content: &str) -> (Option<String>, O
     (controller, secret)
 }
 
-fn leading_spaces(line: &str) -> usize {
+pub(crate) fn leading_spaces(line: &str) -> usize {
     line.bytes().take_while(|b| *b == b' ').count()
 }
 
-fn entry_already_satisfied(existing: &[String], target: &str) -> bool {
+pub(crate) fn entry_already_satisfied(existing: &[String], target: &str) -> bool {
     let norm = |s: &str| {
         let v = strip_yaml_scalar(s).to_ascii_lowercase();
         if let Some(s) = v.strip_prefix("*.") {
@@ -201,7 +201,7 @@ pub fn upsert_yaml_section_list(
     Some(out)
 }
 
-fn push_unique(vec: &mut Vec<String>, val: Option<String>) {
+pub(crate) fn push_unique(vec: &mut Vec<String>, val: Option<String>) {
     if let Some(v) = val.map(|s| s.trim().to_string()) {
         if !vec.iter().any(|x| x == &v) {
             vec.push(v);
@@ -280,8 +280,8 @@ pub fn extract_clash_error_message(body: &str) -> String {
     body.trim().chars().take(240).collect()
 }
 
-const SCRIPT_BEGIN: &str = "// [TailCN-BEGIN]";
-const SCRIPT_END: &str = "// [TailCN-END]";
+pub(crate) const SCRIPT_BEGIN: &str = "// [TailCN-BEGIN]";
+pub(crate) const SCRIPT_END: &str = "// [TailCN-END]";
 
 fn build_script_block(param: &str, eol: &str) -> String {
     [

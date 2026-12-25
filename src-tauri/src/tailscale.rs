@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod clash;
+pub mod clash_detect;
 pub mod cli;
 pub mod diag;
 pub mod direct;
